@@ -1,0 +1,350 @@
+import {initializeApp} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
+import {getAuth,onAuthStateChanged,signInWithEmailAndPassword,createUserWithEmailAndPassword,signOut,sendPasswordResetEmail,updateProfile} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
+import {initializeFirestore,getFirestore,persistentLocalCache,persistentMultipleTabManager,doc,getDoc,setDoc,addDoc,updateDoc,deleteDoc,collection,query,where,orderBy,limit,onSnapshot,getDocs,serverTimestamp} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+import {getMessaging,getToken,onMessage,isSupported} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-messaging.js";
+import {PRE,EPP,ALTO,HERR,HZ,ICONS} from "./data.js";
+import {makePDF} from "./pdf.js";
+
+/* ---------- Configuración ---------- */
+const firebaseConfig={apiKey:"AIzaSyA1qbqvWIS_rbE6zoFEI--2NEnhWhSC_dI",authDomain:"lista-riesgos.firebaseapp.com",projectId:"lista-riesgos",storageBucket:"lista-riesgos.firebasestorage.app",messagingSenderId:"690271905864",appId:"1:690271905864:web:2f3ab27390cf2583a8507d"};
+const VAPID="BLpiQ33yLp0A7Pw3a7FPpgcm6r8rLFQszlePRXlz-HL0JQ9rkHB4MfQtFAltmRn2HuOMWDwZyvYDoRmF-Ae0uBY";
+const DOMAIN="global.komatsu";
+const ROLES={pendiente:"Sin aprobar",tecnico:"Técnico",supervisor:"Supervisor",soma:"SOMA",admin:"Administrador"};
+const ESTADOS={pendiente:["Por firmar","warn"],firmada:["Firmada","ok"],devuelta:["Devuelta","bad"]};
+const DRAFT="art_borrador_v1";
+
+const fbApp=initializeApp(firebaseConfig);
+const auth=getAuth(fbApp);
+let db;
+try{db=initializeFirestore(fbApp,{localCache:persistentLocalCache({tabManager:persistentMultipleTabManager()})})}catch(e){db=getFirestore(fbApp)}
+
+/* ---------- Utilidades ---------- */
+const $=(s,r=document)=>r.querySelector(s);
+const $$=(s,r=document)=>[...r.querySelectorAll(s)];
+const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const main=$("#main");
+const p2=x=>String(x).padStart(2,"0");
+function now(){const d=new Date();return `${p2(d.getDate())}/${p2(d.getMonth()+1)}/${d.getFullYear()} ${p2(d.getHours())}:${p2(d.getMinutes())}`}
+function today(){const d=new Date();return `${d.getFullYear()}-${p2(d.getMonth()+1)}-${p2(d.getDate())}`}
+function fFecha(s){if(!s)return"";const m=String(s).match(/^(\d{4})-(\d{2})-(\d{2})$/);return m?`${m[3]}/${m[2]}/${m[1]}`:s}
+function tsMs(t){return t&&t.toMillis?t.toMillis():Date.now()}
+function toast(t){const e=$("#toast");e.textContent=t;e.classList.add("show");clearTimeout(e._t);e._t=setTimeout(()=>e.classList.remove("show"),2600)}
+function openSheet(html){$("#sheet").innerHTML=html;$("#sheet").classList.add("open");$("#ov").classList.add("open")}
+function closeSheet(){$("#sheet").classList.remove("open");$("#ov").classList.remove("open")}
+$("#ov").onclick=closeSheet;
+function aviso(t,sub){openSheet(`<h3>${esc(t)}</h3><p>${sub||""}</p><button class="big b1" id="okS">Entendido</button>`);$("#okS").onclick=closeSheet}
+function confirmar(t,sub,label,fn){openSheet(`<h3>${esc(t)}</h3><p>${sub||""}</p><button class="big b2" id="yS">${label}</button><button class="big bo" id="nS">Cancelar</button>`);$("#yS").onclick=()=>{closeSheet();fn()};$("#nS").onclick=closeSheet}
+function errMsg(e){const c=(e&&e.code)||"";const M={"auth/invalid-credential":"Correo o contraseña incorrectos.","auth/wrong-password":"Contraseña incorrecta.","auth/user-not-found":"No existe una cuenta con ese correo.","auth/email-already-in-use":"Ya existe una cuenta con ese correo. Use «Ya tengo cuenta».","auth/weak-password":"La contraseña debe tener al menos 6 caracteres.","auth/invalid-email":"El correo no es válido.","auth/network-request-failed":"Sin conexión a internet.","auth/too-many-requests":"Demasiados intentos. Espere unos minutos.","permission-denied":"No tiene permiso para esta acción."};return M[c]||(e&&e.message)||"Error"}
+
+/* ---------- Estado ---------- */
+let user=null,profile=null,unsubProfile=null,unsubView=null,unsubBadge=null,pushState="",swReg=null;
+const isAdmin=()=>profile&&profile.rol==="admin";
+const canSeeAll=()=>profile&&(profile.rol==="soma"||profile.rol==="admin");
+const isSup=()=>profile&&(profile.rol==="supervisor"||profile.rol==="admin");
+function stopView(){if(unsubView){unsubView();unsubView=null}}
+
+if("serviceWorker" in navigator){navigator.serviceWorker.register("./firebase-messaging-sw.js").then(r=>{swReg=r}).catch(()=>{})}
+
+/* ---------- Autenticación ---------- */
+$("#btnOut").onclick=()=>confirmar("¿Cerrar sesión?","Dejará de recibir notificaciones en este celular hasta que vuelva a entrar.","Cerrar sesión",async()=>{
+  try{const t=localStorage.getItem("art_tok");if(t)await deleteDoc(doc(db,"tokens",t))}catch(e){}
+  localStorage.removeItem("art_tok");await signOut(auth)});
+
+function viewLogin(mode="in"){
+  stopView();$("#tabs").hidden=true;$("#btnOut").hidden=true;$("#who").textContent="FORM-SST-321";
+  main.innerHTML=`<div class="card login">
+   <img src="icon-192.png" alt=""><h2>Análisis de riesgos</h2>
+   <p class="muted">Lista de chequeo FORM-SST-321<br>Ingrese con su correo <b>@${DOMAIN}</b></p>
+   ${mode==="up"?`<label class="f">Nombre completo</label><input type="text" id="lN" autocomplete="name" placeholder="Ej: Luis Andrés Ospino Cobo">`:""}
+   <label class="f">Correo corporativo</label><input type="email" id="lE" autocomplete="email" placeholder="nombre@${DOMAIN}">
+   <label class="f">Contraseña</label><input type="password" id="lP" autocomplete="${mode==="up"?"new-password":"current-password"}" placeholder="${mode==="up"?"Mínimo 6 caracteres":""}">
+   <button class="big b1" id="lGo">${mode==="up"?"Crear cuenta":"Entrar"}</button>
+   <p class="err" id="lErr"></p>
+   <button class="link" id="lSw">${mode==="up"?"Ya tengo cuenta":"Crear cuenta nueva"}</button>
+   ${mode==="in"?`<button class="link" id="lFg">Olvidé mi contraseña</button>`:""}
+  </div>`;
+  const err=t=>$("#lErr").textContent=t;
+  $("#lSw").onclick=()=>viewLogin(mode==="up"?"in":"up");
+  if($("#lFg"))$("#lFg").onclick=async()=>{const e=$("#lE").value.trim();if(!e){err("Escriba su correo y toque de nuevo «Olvidé mi contraseña».");return}
+    try{await sendPasswordResetEmail(auth,e);aviso("Correo enviado","Revise su bandeja (y la carpeta de spam) para cambiar la contraseña.")}catch(x){err(errMsg(x))}};
+  $("#lGo").onclick=async()=>{
+    const e=$("#lE").value.trim().toLowerCase(),p=$("#lP").value;err("");
+    if(!e.endsWith("@"+DOMAIN)){err("Use su correo corporativo @"+DOMAIN);return}
+    $("#lGo").disabled=true;
+    try{
+      if(mode==="up"){
+        const n=$("#lN").value.trim();if(n.length<5){err("Escriba su nombre completo.");$("#lGo").disabled=false;return}
+        const c=await createUserWithEmailAndPassword(auth,e,p);
+        await updateProfile(c.user,{displayName:n});
+        await setDoc(doc(db,"users",c.user.uid),{email:c.user.email,nombre:n,rol:"pendiente",aprobado:false,grupo:"",creado:serverTimestamp()});
+      }else await signInWithEmailAndPassword(auth,e,p);
+    }catch(x){err(errMsg(x));$("#lGo").disabled=false}
+  };
+}
+
+onAuthStateChanged(auth,async u=>{
+  if(unsubProfile){unsubProfile();unsubProfile=null}
+  if(unsubBadge){unsubBadge();unsubBadge=null}
+  user=u;profile=null;
+  if(!u){viewLogin();return}
+  if(!String(u.email).toLowerCase().endsWith("@"+DOMAIN)){await signOut(auth);aviso("Correo no permitido","Solo se permiten correos @"+DOMAIN);return}
+  main.innerHTML=`<div class="spin">Cargando…</div>`;
+  unsubProfile=onSnapshot(doc(db,"users",u.uid),async s=>{
+    if(!s.exists()){
+      try{await setDoc(doc(db,"users",u.uid),{email:u.email,nombre:u.displayName||u.email.split("@")[0],rol:"pendiente",aprobado:false,grupo:"",creado:serverTimestamp()})}catch(e){}
+      return}
+    const prev=profile;profile=s.data();
+    $("#who").textContent=`${profile.nombre} · ${ROLES[profile.rol]||""}`;$("#btnOut").hidden=false;
+    if(!profile.aprobado){viewPending();return}
+    if(!prev||!prev.aprobado||prev.rol!==profile.rol){buildTabs();initPush();route()}
+  },e=>{main.innerHTML=`<div class="card"><b>No se pudo cargar su perfil.</b><p class="muted">${esc(errMsg(e))}</p></div>`});
+});
+
+function viewPending(){
+  stopView();$("#tabs").hidden=true;
+  main.innerHTML=`<div class="card login"><img src="icon-192.png" alt=""><h2>Cuenta en revisión</h2>
+  <p class="muted">Hola <b>${esc(profile.nombre)}</b>. Su cuenta (${esc(profile.email)}) fue creada y está esperando que el <b>administrador</b> la apruebe y le asigne su rol y grupo.</p>
+  <p class="muted">Esta pantalla se actualiza sola cuando lo aprueben.</p></div>`;
+}
+
+/* ---------- Navegación ---------- */
+function buildTabs(){
+  const t=[["#/nueva","＋","Nueva"],["#/mias","📋","Mis listas"]];
+  if(isSup())t.push(["#/firmar","✍️","Por firmar"]);
+  if(canSeeAll())t.push(["#/todas","🗂️","Todas"]);
+  if(isAdmin())t.push(["#/usuarios","👥","Usuarios"]);
+  $("#tabs").innerHTML=t.map(([h,i,l])=>`<a href="${h}" data-h="${h}"><span class="i">${i}</span>${l}${h==="#/firmar"?`<span class="cnt" id="cntF" hidden></span>`:""}</a>`).join("");
+  $("#tabs").hidden=false;
+  if(isSup()){unsubBadge=onSnapshot(query(collection(db,"listas"),where("supervisorUid","==",user.uid)),s=>{
+    const n=s.docs.filter(d=>d.data().estado==="pendiente").length;const c=$("#cntF");if(c){c.textContent=n;c.hidden=!n}},()=>{})}
+}
+window.addEventListener("hashchange",()=>{if(profile&&profile.aprobado)route()});
+function route(){
+  closeSheet();stopView();window.scrollTo(0,0);
+  const h=location.hash||"#/mias";
+  $$("#tabs a").forEach(a=>a.classList.toggle("on",h.startsWith(a.dataset.h)));
+  const m=h.match(/^#\/lista\/([\w-]+)/);
+  if(m)return viewDetail(m[1]);
+  if(h.startsWith("#/nueva"))return viewForm(null);
+  if(h.startsWith("#/firmar")&&isSup())return viewList("firmar");
+  if(h.startsWith("#/todas")&&canSeeAll())return viewList("todas");
+  if(h.startsWith("#/usuarios")&&isAdmin())return viewUsers();
+  return viewList("mias");
+}
+
+/* ---------- Notificaciones push ---------- */
+async function initPush(){
+  try{
+    if(!("Notification" in window)||!("serviceWorker" in navigator)||!(await isSupported())){
+      const ios=/iphone|ipad/i.test(navigator.userAgent),pwa=matchMedia("(display-mode: standalone)").matches||navigator.standalone;
+      pushState=ios&&!pwa?"ios":"no";return}
+    if(Notification.permission==="granted"){await registerToken();return}
+    pushState=Notification.permission==="denied"?"bloqueado":"pedir";
+  }catch(e){pushState="error"}finally{renderPushBanner()}
+}
+async function registerToken(){
+  const reg=swReg||await navigator.serviceWorker.register("./firebase-messaging-sw.js");
+  await navigator.serviceWorker.ready;
+  const messaging=getMessaging(fbApp);
+  const tok=await getToken(messaging,{vapidKey:VAPID,serviceWorkerRegistration:reg});
+  if(tok){await setDoc(doc(db,"tokens",tok),{uid:user.uid,ua:navigator.userAgent.slice(0,160),actualizado:serverTimestamp()});localStorage.setItem("art_tok",tok);pushState="ok"}
+  onMessage(messaging,p=>{const n=p.notification||{};toast(`${n.title||""} ${n.body||""}`.trim())});
+}
+function pushBannerHTML(){
+  if(pushState==="pedir")return`<div class="banner push"><b>🔔 Active las notificaciones</b><br><span class="muted">Para enterarse cuando le lleguen listas para firmar o cuando le firmen las suyas.</span><button class="big b1" id="btnPush">Activar notificaciones</button></div>`;
+  if(pushState==="bloqueado")return`<div class="banner alert"><b>🔕 Notificaciones bloqueadas</b><br><span class="muted">Actívelas en el candado de la barra de direcciones → Permisos → Notificaciones → Permitir, y recargue.</span></div>`;
+  if(pushState==="ios")return`<div class="banner alert"><b>📱 En iPhone</b><br><span class="muted">Para recibir notificaciones toque Compartir → «Agregar a inicio» y abra la app desde ese ícono.</span></div>`;
+  return"";
+}
+function renderPushBanner(){const b=$("#pushB");if(!b)return;b.innerHTML=pushBannerHTML();const btn=$("#btnPush");if(btn)btn.onclick=async()=>{
+  btn.disabled=true;try{const r=await Notification.requestPermission();if(r==="granted"){await registerToken();toast("Notificaciones activadas ✅")}else pushState="bloqueado"}catch(e){aviso("No se pudieron activar",esc(errMsg(e)))}renderPushBanner()}}
+
+/* ---------- Listas ---------- */
+function card(L){const [et,cl]=ESTADOS[L.estado]||[L.estado,""];
+  return`<a class="item" href="#/lista/${L.id}"><div class="top"><b>${esc(L.equipo||"(sin equipo)")}</b><span class="badge ${cl}">${et}</span></div>
+  <div class="s">${fFecha(L.fecha)} · Grupo ${esc(L.grupo||"—")}</div><div class="s">👷 ${esc(L.tecnicoNombre)} → ✍️ ${esc(L.supervisorNombre||"")}</div>
+  <div class="s">${esc((L.tarea||"").slice(0,90))}</div></a>`}
+function viewList(kind){
+  const T={mias:"Mis listas",firmar:"Listas por firmar",todas:"Todas las listas"}[kind];
+  let q;
+  if(kind==="mias")q=query(collection(db,"listas"),where("tecnicoUid","==",user.uid));
+  else if(kind==="firmar")q=query(collection(db,"listas"),where("supervisorUid","==",user.uid));
+  else q=query(collection(db,"listas"),orderBy("creado","desc"),limit(400));
+  main.innerHTML=`<div id="pushB">${pushBannerHTML()}</div><h2 class="ttl">${T}</h2>
+   ${kind==="todas"?`<div class="filters"><input type="text" id="fT" placeholder="Buscar técnico, equipo, fecha…"><select id="fE" class="ans"><option value="">Todas</option><option value="firmada">Firmadas</option><option value="pendiente">Por firmar</option><option value="devuelta">Devueltas</option></select></div>`:""}
+   <div id="items"><div class="spin">Cargando…</div></div>`;
+  renderPushBanner();
+  let rows=[];
+  const draw=()=>{let r=rows;
+    if(kind==="todas"){const t=($("#fT").value||"").toLowerCase(),e=$("#fE").value;r=r.filter(L=>(!e||L.estado===e)&&(!t||[L.tecnicoNombre,L.supervisorNombre,L.equipo,L.tarea,fFecha(L.fecha),L.grupo].join(" ").toLowerCase().includes(t)))}
+    $("#items").innerHTML=r.length?r.map(card).join(""):`<div class="card muted">${kind==="mias"?"Todavía no ha enviado listas. Toque <b>＋ Nueva</b> para llenar una.":kind==="firmar"?"No tiene listas para firmar.":"No hay listas."}</div>`};
+  if(kind==="todas"){$("#fT").oninput=draw;$("#fE").onchange=draw}
+  unsubView=onSnapshot(q,s=>{rows=s.docs.map(d=>({id:d.id,...d.data()}));
+    rows.sort((a,b)=>kind==="firmar"&&(a.estado==="pendiente")!==(b.estado==="pendiente")?(a.estado==="pendiente"?-1:1):tsMs(b.creado)-tsMs(a.creado));draw()},
+    e=>{$("#items").innerHTML=`<div class="card"><b>No se pudieron cargar las listas.</b><p class="muted">${esc(errMsg(e))}</p></div>`});
+}
+
+/* ---------- Formulario ---------- */
+function sel(k,opts,v){return`<select class="ans ${v==="N/A"?"NA":v||""}" data-k="${k}"><option value="">—</option>${opts.map(o=>`<option${o===v?" selected":""}>${o}</option>`).join("")}</select>`}
+function buildForm(el,d,editable){
+  let n=1;
+  const hz=HZ.map((h,i)=>{if(h[3])n=h[3];
+    const it=h[2].map(t=>{const k="c"+n;const r=`<div class="q"><span class="n">${n}</span><span class="t">${esc(t)}</span>${sel(k,["SI","N/A"],d[k])}</div>`;n++;return r}).join("");
+    return`<div class="hz" id="hz${i}"><div class="hz-h"><span class="hz-num">${i+1}</span><img class="hz-ic" src="${ICONS[i]}" alt=""><span class="hz-name">${esc(h[0])}</span><span class="hz-st" id="st${i}"></span></div>
+    <div class="hz-b"><img class="hz-big" src="${ICONS[i]}" alt=""><div class="desc"><b>¿QUÉ ME PUEDE PASAR?</b>${esc(h[1])}</div>
+    <div class="aplica">¿Aplica este peligro?${sel("h"+i,["SI","N/A"],d["h"+i])}</div>
+    ${editable?`<button type="button" class="mini" data-all="${i}" data-v="N/A">Todo N/A</button><button type="button" class="mini" data-all="${i}" data-v="SI">Todo SI</button>`:""}${it}</div></div>`}).join("");
+  const chip=(k,t)=>`<label class="chip${d[k]?" on":""}"><input type="checkbox" data-k="${k}"${d[k]?" checked":""}>${esc(t)}</label>`;
+  el.innerHTML=`
+  <section class="sec"><h2>1. Generalidades</h2><div class="body">
+   <div class="row2"><div><label class="f">Fecha</label><input type="date" data-k="fecha" value="${esc(d.fecha||"")}"></div>
+   <div><label class="f">Grupo</label><select class="full" data-k="grupo"><option value="">— Escoja —</option>${["1","2","3"].map(g=>`<option${d.grupo===g?" selected":""}>${g}</option>`).join("")}</select></div></div>
+   <label class="f">Técnico</label><input type="text" value="${esc(d.tecnico||"")}" disabled>
+   <label class="f">Equipo</label><input type="text" data-k="equipo" value="${esc(d.equipo||"")}" placeholder="Ej: PC8000 #12">
+   <label class="f">Tarea a ejecutar</label><textarea data-k="tarea">${esc(d.tarea||"")}</textarea>
+   <div class="warn">⚠️ ¡ADVERTENCIA! Si las condiciones del trabajo cambian, este registro debe ser actualizado.</div>
+   <p class="muted">Si en alguna de las siguientes preguntas su respuesta es NO, consulte con su supervisor.</p>
+   ${PRE.map((t,i)=>`<div class="q"><span class="n">${i+1}.</span><span class="t">${esc(t)}</span>${sel("pre"+i,["SI","NO"],d["pre"+i])}</div>`).join("")}
+  </div></section>
+  <section class="sec"><h2>2. Elementos y equipos de seguridad</h2><div class="body"><div class="chips">${EPP.map((t,i)=>chip("epp"+i,t)).join("")}</div></div></section>
+  <section class="sec"><h2>3. Tarea de alto riesgo</h2><div class="body"><p class="muted" style="margin-top:0">Tenga disponibles los formatos de los permisos respectivos.</p><div class="chips">${ALTO.map((t,i)=>chip("alto"+i,t)).join("")}</div></div></section>
+  <section class="sec"><h2>4. Herramientas manuales de caja</h2><div class="body"><p class="muted" style="margin-top:0">¿Las herramientas (fuerza, impacto, torsión y corte) presentan alguna de estas condiciones?</p>
+   ${HERR.map((t,i)=>`<div class="q"><span class="t">${esc(t)}</span>${sel("herr"+i,["SI","NO"],d["herr"+i])}</div>`).join("")}
+   <label class="f">Otros ¿Cuál?</label><input type="text" data-k="herr_otros" value="${esc(d.herr_otros||"")}">
+   <label class="f">Comentario (en caso de hallazgo)</label><textarea data-k="herr_coment">${esc(d.herr_coment||"")}</textarea></div></section>
+  <section class="sec"><h2>5. Análisis de la tarea</h2><div class="body"><p class="muted" style="margin-top:0">Toque cada peligro para abrirlo. Controles: SI / N/A.</p>
+   <button type="button" class="mini" id="opAll">Abrir todos</button><button type="button" class="mini" id="clAll">Cerrar todos</button>${hz}</div></section>
+  <section class="sec"><h2>6. Análisis de cierre</h2><div class="body">
+   <div class="q"><span class="t"><b>¿Este análisis de riesgo lo he hecho a conciencia?</b></span>${sel("conciencia",["SI","NO"],d.conciencia)}</div>
+   <p style="text-align:center;font-weight:800;color:var(--rojo);font-size:13px">🛑 PARE · ❓ PIENSE · ✅ ACTÚE</p>
+   <label class="f">Hora de inicio</label><input type="time" data-k="hora" value="${esc(d.hora||"")}">
+   <label class="f">Firma del técnico</label>
+   ${editable?`<canvas class="sig" id="sigT"></canvas><button type="button" class="mini" id="sigTc">Borrar firma</button>`:(d.sig1?`<img class="sigimg" src="${d.sig1}" alt="Firma técnico"><div class="ts">✔ Firmado electrónicamente el ${esc(d.sig1_ts||"")}</div>`:`<p class="muted">Sin firma</p>`)}
+  </div></section>`;
+  el.addEventListener("change",e=>{const s=e.target;if(s.tagName==="SELECT"&&s.classList.contains("ans"))s.className="ans "+(s.value==="N/A"?"NA":s.value);
+    if(s.type==="checkbox")s.parentNode.classList.toggle("on",s.checked);hzStatus(el)});
+  el.addEventListener("click",e=>{const h=e.target.closest(".hz-h");if(h){h.parentNode.classList.toggle("open");return}
+    const b=e.target.closest("[data-all]");if(b){$$(`#hz${b.dataset.all} .q select`,el).forEach(s=>{s.value=b.dataset.v;s.className="ans "+(s.value==="N/A"?"NA":s.value)});const a=$(`[data-k=h${b.dataset.all}]`,el);if(a&&!a.value){a.value=b.dataset.v;a.className="ans "+(a.value==="N/A"?"NA":a.value)}hzStatus(el);el.dispatchEvent(new Event("input"))}});
+  $("#opAll",el).onclick=()=>$$(".hz",el).forEach(h=>h.classList.add("open"));
+  $("#clAll",el).onclick=()=>$$(".hz",el).forEach(h=>h.classList.remove("open"));
+  if(!editable)$$("[data-k]",el).forEach(x=>x.disabled=true);
+  hzStatus(el);
+  return editable?sigPad($("#sigT",el),$("#sigTc",el)):null;
+}
+function hzStatus(el){HZ.forEach((h,i)=>{const ss=$$(`#hz${i} .q select`,el),dn=ss.filter(s=>s.value).length,st=$("#st"+i,el),ap=$(`[data-k=h${i}]`,el).value;
+  if(!st)return;st.textContent=ap==="N/A"&&!dn?"N/A":`${dn}/${ss.length}`;st.className="hz-st"+(dn===ss.length||ap==="N/A"?" done":"")})}
+function collectForm(el){const d={};$$("[data-k]",el).forEach(x=>{const v=x.type==="checkbox"?x.checked:x.value;if(v!==""&&v!==false)d[x.dataset.k]=v});return d}
+
+function sigPad(c,clearBtn){
+  const ctx=c.getContext("2d");let used=false,dr=false;
+  const fit=()=>{const r=c.getBoundingClientRect();c.width=Math.max(1,r.width*2);c.height=Math.max(1,r.height*2);ctx.setTransform(2,0,0,2,0,0);ctx.lineWidth=2.4;ctx.lineCap="round";ctx.lineJoin="round";ctx.strokeStyle="#1a3c8f";used=false};
+  fit();
+  const pos=e=>{const r=c.getBoundingClientRect();return[e.clientX-r.left,e.clientY-r.top]};
+  c.addEventListener("pointerdown",e=>{e.preventDefault();c.setPointerCapture(e.pointerId);dr=true;const[x,y]=pos(e);ctx.beginPath();ctx.moveTo(x,y)});
+  c.addEventListener("pointermove",e=>{if(!dr)return;e.preventDefault();const[x,y]=pos(e);ctx.lineTo(x,y);ctx.stroke();used=true});
+  const end=()=>{dr=false};c.addEventListener("pointerup",end);c.addEventListener("pointercancel",end);
+  if(clearBtn)clearBtn.onclick=()=>{ctx.clearRect(0,0,c.width,c.height);used=false};
+  return{get used(){return used},jpeg(){const W=Math.min(700,c.width),H=Math.round(c.height*W/c.width),t=document.createElement("canvas");t.width=W;t.height=H;const x=t.getContext("2d");x.fillStyle="#fff";x.fillRect(0,0,W,H);x.drawImage(c,0,0,W,H);return t.toDataURL("image/jpeg",0.8)}};
+}
+
+async function loadSupervisors(selEl,current){
+  try{const s=await getDocs(query(collection(db,"users"),where("rol","in",["supervisor","admin"])));
+    const l=s.docs.map(d=>({uid:d.id,...d.data()})).filter(u=>u.aprobado&&u.uid!==user.uid).sort((a,b)=>a.nombre.localeCompare(b.nombre));
+    selEl.innerHTML=`<option value="">— Escoja —</option>`+l.map(u=>`<option value="${u.uid}"${u.uid===current?" selected":""}>${esc(u.nombre)}${u.rol==="admin"?" (admin)":""}</option>`).join("");
+    if(!l.length)selEl.insertAdjacentHTML("afterend",`<p class="muted">Todavía no hay supervisores aprobados. Pida al administrador asignar el rol de supervisor.</p>`);
+  }catch(e){selEl.innerHTML=`<option value="">No se pudo cargar (${esc(errMsg(e))})</option>`}
+}
+
+function flat(L){return{...(L.data||{}),tecnico:L.tecnicoNombre,supervisor:L.supervisorNombre,vb:L.vbNombre,sup_obs:L.obsSupervisor,sig1:L.firmaTecnico,sig1_ts:L.firmaTecnicoTs,sig2:L.firmaSupervisor,sig2_ts:L.firmaSupervisorTs}}
+
+function viewForm(L){
+  let draft={};
+  if(L)draft=flat(L);else{try{draft=JSON.parse(localStorage.getItem(DRAFT)||"{}")}catch(e){}if(!draft.fecha)draft.fecha=today();if(!draft.grupo)draft.grupo=profile.grupo||""}
+  draft.tecnico=profile.nombre;
+  main.innerHTML=`<h2 class="ttl">${L?"Corregir y reenviar":"Nueva lista de chequeo"}</h2>
+   ${L&&L.obsSupervisor?`<div class="banner alert"><b>↩️ Observación del supervisor:</b><br>${esc(L.obsSupervisor)}</div>`:""}
+   <div id="form"></div>
+   <section class="sec supbox"><h2>Enviar para firma</h2><div class="body">
+    <label class="f">Supervisor que debe firmar</label><select class="full" id="supSel"><option>Cargando…</option></select>
+    <button class="big b1" id="send">📨 Enviar al supervisor</button>
+    ${L?"":`<button class="big bo" id="clr">🗑 Borrar borrador</button>`}</div></section>`;
+  const f=$("#form");const pad=buildForm(f,draft,true);
+  loadSupervisors($("#supSel"),L?L.supervisorUid:draft._sup);
+  if(!L){const sv=()=>{const d=collectForm(f);d._sup=$("#supSel").value;try{localStorage.setItem(DRAFT,JSON.stringify(d))}catch(e){}};f.addEventListener("input",sv);f.addEventListener("change",sv);$("#supSel").onchange=sv;
+    $("#clr").onclick=()=>confirmar("¿Borrar el borrador?","Se pierde lo que lleva llenado.","Borrar",()=>{localStorage.removeItem(DRAFT);viewForm(null)})}
+  $("#send").onclick=async()=>{
+    const d=collectForm(f),sup=$("#supSel"),miss=[];
+    if(!d.fecha)miss.push("Fecha");if(!d.grupo)miss.push("Grupo");if(!d.equipo)miss.push("Equipo");if(!d.tarea)miss.push("Tarea a ejecutar");
+    PRE.forEach((t,i)=>{if(!d["pre"+i])miss.push("Pregunta previa "+(i+1))});
+    let n=1;HZ.forEach((h,i)=>{if(h[3])n=h[3];const pend=[];h[2].forEach(()=>{if(!d["c"+n])pend.push(n);n++});if(d["h"+i]==="SI"&&pend.length)miss.push(`Peligro ${i+1} (${h[0]}): ítems ${pend.join(", ")}`)});
+    if(!HZ.some((h,i)=>d["h"+i]==="SI"))miss.push("Marque al menos un peligro que aplique (sección 5)");
+    if(!d.conciencia)miss.push("¿Lo he hecho a conciencia?");if(!pad.used)miss.push("Firma del técnico");if(!sup.value)miss.push("Supervisor que debe firmar");
+    if(miss.length){aviso("Falta completar",`<ul style="padding-left:18px;margin:6px 0">${miss.slice(0,12).map(m=>`<li>${esc(m)}</li>`).join("")}${miss.length>12?`<li>… y ${miss.length-12} más</li>`:""}</ul>`);return}
+    const go=async()=>{
+      $("#send").disabled=true;
+      const rec={estado:"pendiente",tecnicoUid:user.uid,tecnicoNombre:profile.nombre,tecnicoEmail:user.email,supervisorUid:sup.value,supervisorNombre:sup.options[sup.selectedIndex].text.replace(" (admin)",""),
+        grupo:d.grupo,equipo:d.equipo,fecha:d.fecha,tarea:d.tarea,data:d,firmaTecnico:pad.jpeg(),firmaTecnicoTs:now(),actualizado:serverTimestamp()};
+      try{
+        let id;
+        if(L){id=L.id;await updateDoc(doc(db,"listas",id),rec)}
+        else{rec.creado=serverTimestamp();const r=await addDoc(collection(db,"listas"),rec);id=r.id;localStorage.removeItem(DRAFT)}
+        toast(navigator.onLine?"Enviada ✅ El supervisor recibirá la notificación":"Guardada sin señal: se enviará al recuperar conexión");
+        location.hash="#/lista/"+id;
+      }catch(e){$("#send").disabled=false;aviso("No se pudo enviar",esc(errMsg(e)))}};
+    if(PRE.some((t,i)=>d["pre"+i]==="NO")||d.conciencia==="NO")confirmar("Hay respuestas en NO","Si alguna pregunta previa es NO, consulte con su supervisor antes de iniciar. ¿Enviar de todas formas?","Enviar",go);else go();
+  };
+}
+
+/* ---------- Detalle ---------- */
+async function viewDetail(id){
+  main.innerHTML=`<div class="spin">Cargando…</div>`;
+  let s;try{s=await getDoc(doc(db,"listas",id))}catch(e){main.innerHTML=`<div class="card"><b>No se pudo abrir la lista.</b><p class="muted">${esc(errMsg(e))}</p></div>`;return}
+  if(!s.exists()){main.innerHTML=`<div class="card"><b>La lista no existe o no tiene permiso para verla.</b></div>`;return}
+  const L={id,...s.data()},[et,cl]=ESTADOS[L.estado]||[L.estado,""];
+  const canSign=L.estado==="pendiente"&&L.supervisorUid===user.uid,canFix=L.estado==="devuelta"&&L.tecnicoUid===user.uid;
+  main.innerHTML=`<div class="card"><div class="top" style="display:flex;justify-content:space-between;align-items:center"><h2 style="margin:0;font-size:18px">${esc(L.equipo)}</h2><span class="badge ${cl}">${et}</span></div>
+   <div class="meta" style="margin-top:10px"><span>Fecha</span><b>${fFecha(L.fecha)}</b><span>Grupo</span><b>${esc(L.grupo)}</b><span>Técnico</span><b>${esc(L.tecnicoNombre)}</b><span>Supervisor</span><b>${esc(L.supervisorNombre)}</b>
+   <span>Enviada</span><b>${esc(L.firmaTecnicoTs||"")}</b>${L.firmaSupervisorTs?`<span>Firmada</span><b>${esc(L.firmaSupervisorTs)}</b>`:""}</div>
+   ${L.obsSupervisor?`<div class="banner ${L.estado==="devuelta"?"alert":"okb"}" style="margin:10px 0 0"><b>Observación del supervisor:</b><br>${esc(L.obsSupervisor)}</div>`:""}
+   ${canFix?`<button class="big b1" id="fix">✏️ Corregir y reenviar</button>`:""}
+   <button class="big b2" id="pdfS">📲 Compartir PDF</button><button class="big bo" id="pdfD">💾 Descargar PDF</button></div>
+   ${canSign?`<section class="sec supbox"><h2>✍️ Visto bueno del supervisor</h2><div class="body">
+    <p class="muted" style="margin-top:0">Revise la lista (abajo) y firme.</p>
+    <label class="f">V.B. Supervisor (nombre)</label><input type="text" id="vbN" value="${esc(profile.nombre)}">
+    <label class="f">Observaciones</label><textarea id="vbO" placeholder="Opcional al firmar · obligatoria si la devuelve"></textarea>
+    <label class="f">Firma del supervisor</label><canvas class="sig" id="sigS"></canvas><button type="button" class="mini" id="sigSc">Borrar firma</button>
+    <button class="big b2" id="sign">✅ Firmar</button><button class="big b4" id="back">↩️ Devolver para corregir</button></div></section>`:""}
+   ${L.firmaSupervisor?`<section class="sec"><h2>V.B. Supervisor</h2><div class="body"><b>${esc(L.vbNombre||L.supervisorNombre)}</b><img class="sigimg" src="${L.firmaSupervisor}" alt="Firma supervisor" style="margin-top:8px"><div class="ts">✔ Firmado electrónicamente el ${esc(L.firmaSupervisorTs)}</div></div></section>`:""}
+   <div id="form"></div>`;
+  buildForm($("#form"),flat(L),false);
+  const pdfName=()=>("ART_"+(L.equipo||"equipo")+"_"+(L.fecha||"")+(L.estado==="firmada"?"_firmado":"")).replace(/[^\w\-]+/g,"_")+".pdf";
+  const mk=()=>new File([makePDF(flat(L))],pdfName(),{type:"application/pdf"});
+  $("#pdfD").onclick=()=>{try{const f=mk(),a=document.createElement("a");a.href=URL.createObjectURL(f);a.download=f.name;document.body.appendChild(a);a.click();a.remove();toast("PDF descargado")}catch(e){aviso("No se pudo crear el PDF",esc(e.message))}};
+  $("#pdfS").onclick=async()=>{let f;try{f=mk()}catch(e){aviso("No se pudo crear el PDF",esc(e.message));return}
+    const txt=`Análisis de riesgos ${L.estado==="firmada"?"firmado":""} – Equipo: ${L.equipo} – Fecha: ${fFecha(L.fecha)} – Técnico: ${L.tecnicoNombre}`;
+    try{if(navigator.canShare&&navigator.canShare({files:[f]})){await navigator.share({files:[f],title:f.name,text:txt});return}}catch(e){if(e.name==="AbortError")return}
+    $("#pdfD").click()};
+  if(canFix)$("#fix").onclick=()=>viewForm(L);
+  if(canSign){
+    const pad=sigPad($("#sigS"),$("#sigSc"));
+    $("#sign").onclick=async()=>{const n=$("#vbN").value.trim();if(!n){aviso("Falta su nombre","Escriba su nombre en V.B. Supervisor.");return}if(!pad.used){aviso("Falta su firma","Firme en el recuadro.");return}
+      $("#sign").disabled=true;try{await updateDoc(doc(db,"listas",id),{estado:"firmada",vbNombre:n,obsSupervisor:$("#vbO").value.trim(),firmaSupervisor:pad.jpeg(),firmaSupervisorTs:now(),actualizado:serverTimestamp()});
+        toast("Firmada ✅ El técnico recibirá la notificación");viewDetail(id)}catch(e){$("#sign").disabled=false;aviso("No se pudo firmar",esc(errMsg(e)))}};
+    $("#back").onclick=()=>{const o=$("#vbO").value.trim();if(!o){aviso("Escriba la observación","Explique en «Observaciones» qué debe corregir el técnico.");$("#vbO").focus();return}
+      confirmar("¿Devolver la lista?","El técnico recibirá la notificación para corregirla.","Devolver",async()=>{try{await updateDoc(doc(db,"listas",id),{estado:"devuelta",obsSupervisor:o,actualizado:serverTimestamp()});toast("Devuelta al técnico");viewDetail(id)}catch(e){aviso("No se pudo devolver",esc(errMsg(e)))}})};
+  }
+}
+
+/* ---------- Usuarios (admin) ---------- */
+function viewUsers(){
+  main.innerHTML=`<h2 class="ttl">Usuarios</h2><p class="muted">Apruebe a cada trabajador escogiendo su rol. «Sin aprobar» no puede entrar.</p><div id="items"><div class="spin">Cargando…</div></div>`;
+  unsubView=onSnapshot(collection(db,"users"),s=>{
+    const us=s.docs.map(d=>({uid:d.id,...d.data()})).sort((a,b)=>(a.aprobado===b.aprobado?a.nombre.localeCompare(b.nombre):a.aprobado?1:-1));
+    $("#items").innerHTML=us.map(u=>`<div class="user" data-uid="${u.uid}"><b>${esc(u.nombre)}</b>${u.aprobado?"":` <span class="badge warn">Nuevo</span>`}<div class="muted">${esc(u.email)}</div>
+     <div class="row2" style="margin-top:8px"><div><label class="f">Rol</label><select data-f="rol">${Object.entries(ROLES).map(([k,v])=>`<option value="${k}"${u.rol===k?" selected":""}>${v}</option>`).join("")}</select></div>
+     <div><label class="f">Grupo</label><select data-f="grupo"><option value="">—</option>${["1","2","3"].map(g=>`<option${u.grupo===g?" selected":""}>${g}</option>`).join("")}</select></div></div></div>`).join("");
+  },e=>{$("#items").innerHTML=`<div class="card">${esc(errMsg(e))}</div>`});
+  $("#items").addEventListener("change",async e=>{const s=e.target,box=s.closest("[data-uid]");if(!box)return;const uid=box.dataset.uid,fld=s.dataset.f,v=s.value;
+    const go=async()=>{try{await updateDoc(doc(db,"users",uid),fld==="rol"?{rol:v,aprobado:v!=="pendiente"}:{grupo:v});toast("Guardado ✅")}catch(x){aviso("No se pudo guardar",esc(errMsg(x)))}};
+    if(uid===user.uid&&fld==="rol"&&v!=="admin")confirmar("¿Quitarse el rol de administrador?","Perderá acceso a esta pantalla.","Sí, cambiar",go);else go()});
+}

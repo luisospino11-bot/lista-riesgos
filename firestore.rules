@@ -1,0 +1,43 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signed() { return request.auth != null; }
+    function corp() { return signed() && request.auth.token.email.lower().matches('.*@global[.]komatsu$'); }
+    function me() { return get(/databases/$(database)/documents/users/$(request.auth.uid)).data; }
+    function ok() { return corp() && exists(/databases/$(database)/documents/users/$(request.auth.uid)) && me().aprobado == true; }
+    function rol(r) { return ok() && me().rol == r; }
+
+    match /users/{uid} {
+      allow read: if ok() || (signed() && request.auth.uid == uid);
+      allow create: if corp() && request.auth.uid == uid
+        && request.resource.data.rol == 'pendiente' && request.resource.data.aprobado == false
+        && request.resource.data.email == request.auth.token.email;
+      allow update: if rol('admin')
+        || (signed() && request.auth.uid == uid && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['nombre']));
+      allow delete: if rol('admin');
+    }
+
+    match /tokens/{t} {
+      allow create, update: if signed() && request.resource.data.uid == request.auth.uid;
+      allow delete: if signed() && resource.data.uid == request.auth.uid;
+      allow read: if false;
+    }
+
+    match /listas/{id} {
+      allow read: if ok() && (resource.data.tecnicoUid == request.auth.uid
+        || resource.data.supervisorUid == request.auth.uid
+        || me().rol in ['soma', 'admin']);
+      allow create: if ok() && request.resource.data.tecnicoUid == request.auth.uid
+        && request.resource.data.estado == 'pendiente';
+      allow update: if ok() && (
+        (resource.data.supervisorUid == request.auth.uid && resource.data.estado == 'pendiente'
+          && request.resource.data.estado in ['firmada', 'devuelta']
+          && request.resource.data.diff(resource.data).affectedKeys()
+               .hasOnly(['estado', 'vbNombre', 'obsSupervisor', 'firmaSupervisor', 'firmaSupervisorTs', 'actualizado']))
+        || (resource.data.tecnicoUid == request.auth.uid && resource.data.estado == 'devuelta'
+          && request.resource.data.estado == 'pendiente'
+          && request.resource.data.tecnicoUid == request.auth.uid));
+      allow delete: if rol('admin');
+    }
+  }
+}

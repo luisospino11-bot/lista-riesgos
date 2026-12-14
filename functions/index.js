@@ -1,0 +1,74 @@
+/* Notificaciones push de la app de Análisis de Riesgos */
+const {onDocumentCreated, onDocumentUpdated} = require("firebase-functions/v2/firestore");
+const {setGlobalOptions} = require("firebase-functions/v2");
+const admin = require("firebase-admin");
+
+admin.initializeApp();
+setGlobalOptions({region: "southamerica-east1", maxInstances: 5});
+const db = admin.firestore();
+const APP_URL = "https://luisospino11-bot.github.io/lista-riesgos/";
+
+async function tokensDe(uids) {
+  uids = [...new Set(uids.filter(Boolean))];
+  const out = [];
+  for (let i = 0; i < uids.length; i += 30) {
+    const s = await db.collection("tokens").where("uid", "in", uids.slice(i, i + 30)).get();
+    s.forEach((d) => out.push(d.id));
+  }
+  return out;
+}
+
+async function avisar(uids, title, body, ruta) {
+  const tokens = await tokensDe(uids);
+  if (!tokens.length) return;
+  const res = await admin.messaging().sendEachForMulticast({
+    tokens,
+    notification: {title, body},
+    webpush: {
+      notification: {icon: APP_URL + "icon-192.png", badge: APP_URL + "icon-192.png", tag: ruta},
+      fcmOptions: {link: APP_URL + "#" + ruta},
+    },
+    data: {ruta},
+  });
+  const malos = [];
+  res.responses.forEach((r, i) => {
+    const c = r.error && r.error.code;
+    if (c === "messaging/registration-token-not-registered" || c === "messaging/invalid-registration-token") malos.push(tokens[i]);
+  });
+  await Promise.all(malos.map((t) => db.collection("tokens").doc(t).delete()));
+}
+
+async function uidsConRol(roles) {
+  const s = await db.collection("users").where("rol", "in", roles).get();
+  return s.docs.filter((d) => d.data().aprobado).map((d) => d.id);
+}
+
+exports.listaNueva = onDocumentCreated("listas/{id}", async (e) => {
+  const d = e.data.data();
+  await avisar([d.supervisorUid], "📋 Lista para firmar", `${d.tecnicoNombre} – ${d.equipo || ""}`, "/lista/" + e.params.id);
+});
+
+exports.listaCambio = onDocumentUpdated("listas/{id}", async (e) => {
+  const a = e.data.before.data();
+  const b = e.data.after.data();
+  if (a.estado === b.estado) return;
+  const ruta = "/lista/" + e.params.id;
+  if (b.estado === "firmada") {
+    await avisar([b.tecnicoUid], "✅ Su lista fue firmada", `${b.vbNombre || b.supervisorNombre} firmó – ${b.equipo || ""}`, ruta);
+    await avisar(await uidsConRol(["soma"]), "📄 Lista firmada", `${b.tecnicoNombre} – ${b.equipo || ""}`, ruta);
+  } else if (b.estado === "devuelta") {
+    await avisar([b.tecnicoUid], "↩️ Lista devuelta para corregir", b.obsSupervisor || "", ruta);
+  } else if (b.estado === "pendiente") {
+    await avisar([b.supervisorUid], "📋 Lista corregida para firmar", `${b.tecnicoNombre} – ${b.equipo || ""}`, ruta);
+  }
+});
+
+exports.usuarioNuevo = onDocumentCreated("users/{uid}", async (e) => {
+  const hayAdmin = await db.collection("users").where("rol", "==", "admin").limit(1).get();
+  if (hayAdmin.empty) {
+    await e.data.ref.update({rol: "admin", aprobado: true});
+    return;
+  }
+  const u = e.data.data();
+  await avisar(await uidsConRol(["admin"]), "👤 Usuario nuevo por aprobar", `${u.nombre || ""} – ${u.email || ""}`, "/usuarios");
+});
