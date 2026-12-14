@@ -36,6 +36,14 @@ function aviso(t,sub){openSheet(`<h3>${esc(t)}</h3><p>${sub||""}</p><button clas
 function confirmar(t,sub,label,fn){openSheet(`<h3>${esc(t)}</h3><p>${sub||""}</p><button class="big b2" id="yS">${label}</button><button class="big bo" id="nS">Cancelar</button>`);$("#yS").onclick=()=>{closeSheet();fn()};$("#nS").onclick=closeSheet}
 function errMsg(e){const c=(e&&e.code)||"";const M={"auth/invalid-credential":"Correo o contraseña incorrectos.","auth/wrong-password":"Contraseña incorrecta.","auth/user-not-found":"No existe una cuenta con ese correo.","auth/email-already-in-use":"Ya existe una cuenta con ese correo. Use «Ya tengo cuenta».","auth/weak-password":"La contraseña debe tener al menos 6 caracteres.","auth/invalid-email":"El correo no es válido.","auth/network-request-failed":"Sin conexión a internet.","auth/too-many-requests":"Demasiados intentos. Espere unos minutos.","permission-denied":"No tiene permiso para esta acción."};return M[c]||(e&&e.message)||"Error"}
 
+/* ---------- Escritura sin señal ---------- */
+// Firestore guarda el cambio en el celular al instante y lo sube cuando hay internet.
+// La promesa solo termina cuando el servidor confirma, así que no la esperamos más de 4 s.
+function escribir(p,quePaso){p.catch(e=>aviso("No se pudo "+quePaso,esc(errMsg(e))));return Promise.race([p,new Promise(r=>setTimeout(r,4000))])}
+function netBanner(){let b=$("#net");if(!b){b=document.createElement("div");b.id="net";b.style.cssText="background:#b54708;color:#fff;text-align:center;font-size:13px;font-weight:700;padding:6px";document.body.insertBefore(b,$("main"))}
+  b.textContent="📴 Sin señal · lo que haga se guarda en el celular y se envía solo al volver la conexión";b.hidden=navigator.onLine}
+addEventListener("online",()=>{netBanner();toast("Conexión recuperada · sincronizando ✅")});addEventListener("offline",netBanner);netBanner();
+
 /* ---------- Estado ---------- */
 let user=null,profile=null,unsubProfile=null,unsubView=null,unsubBadge=null,pushState="",swReg=null;
 const isAdmin=()=>profile&&profile.rol==="admin";
@@ -163,7 +171,7 @@ function renderPushBanner(){const b=$("#pushB");if(!b)return;b.innerHTML=pushBan
 function card(L){const [et,cl]=ESTADOS[L.estado]||[L.estado,""];
   return`<a class="item" href="#/lista/${L.id}"><div class="top"><b>${esc(L.equipo||"(sin equipo)")}</b><span class="badge ${cl}">${et}</span></div>
   <div class="s">${fFecha(L.fecha)} · Grupo ${esc(L.grupo||"—")}</div><div class="s">👷 ${esc(L.tecnicoNombre)} → ✍️ ${esc(L.supervisorNombre||"")}</div>
-  <div class="s">${esc((L.tarea||"").slice(0,90))}</div></a>`}
+  <div class="s">${esc((L.tarea||"").slice(0,90))}</div>${L._pend?`<div class="s" style="color:#b54708;font-weight:700">⏳ Guardada en el celular · se enviará al tener señal</div>`:""}</a>`}
 function viewList(kind){
   const T={mias:"Mis listas",firmar:"Listas por firmar",todas:"Todas las listas"}[kind];
   let q;
@@ -179,7 +187,7 @@ function viewList(kind){
     if(kind==="todas"){const t=($("#fT").value||"").toLowerCase(),e=$("#fE").value;r=r.filter(L=>(!e||L.estado===e)&&(!t||[L.tecnicoNombre,L.supervisorNombre,L.equipo,L.tarea,fFecha(L.fecha),L.grupo].join(" ").toLowerCase().includes(t)))}
     $("#items").innerHTML=r.length?r.map(card).join(""):`<div class="card muted">${kind==="mias"?"Todavía no ha enviado listas. Toque <b>＋ Nueva</b> para llenar una.":kind==="firmar"?"No tiene listas para firmar.":"No hay listas."}</div>`};
   if(kind==="todas"){$("#fT").oninput=draw;$("#fE").onchange=draw}
-  unsubView=onSnapshot(q,s=>{rows=s.docs.map(d=>({id:d.id,...d.data()}));
+  unsubView=onSnapshot(q,{includeMetadataChanges:true},s=>{rows=s.docs.map(d=>({id:d.id,_pend:d.metadata.hasPendingWrites,...d.data()}));
     rows.sort((a,b)=>kind==="firmar"&&(a.estado==="pendiente")!==(b.estado==="pendiente")?(a.estado==="pendiente"?-1:1):tsMs(b.creado)-tsMs(a.creado));draw()},
     e=>{$("#items").innerHTML=`<div class="card"><b>No se pudieron cargar las listas.</b><p class="muted">${esc(errMsg(e))}</p></div>`});
 }
@@ -248,8 +256,11 @@ function sigPad(c,clearBtn){
 }
 
 async function loadSupervisors(selEl,current){
-  try{const s=await getDocs(query(collection(db,"users"),where("rol","in",["supervisor","admin"])));
-    const l=s.docs.map(d=>({uid:d.id,...d.data()})).filter(u=>u.aprobado&&u.uid!==user.uid).sort((a,b)=>a.nombre.localeCompare(b.nombre));
+  try{let l=[];
+    try{const s=await getDocs(query(collection(db,"users"),where("rol","in",["supervisor","admin"])));
+      l=s.docs.map(d=>({uid:d.id,...d.data()})).filter(u=>u.aprobado&&u.uid!==user.uid).sort((a,b)=>a.nombre.localeCompare(b.nombre)).map(u=>({uid:u.uid,nombre:u.nombre,rol:u.rol}));
+      if(l.length)localStorage.setItem("art_sups",JSON.stringify(l))}catch(e){}
+    if(!l.length)try{l=JSON.parse(localStorage.getItem("art_sups")||"[]")}catch(e){}
     selEl.innerHTML=`<option value="">— Escoja —</option>`+l.map(u=>`<option value="${u.uid}"${u.uid===current?" selected":""}>${esc(u.nombre)}${u.rol==="admin"?" (admin)":""}</option>`).join("");
     if(!l.length)selEl.insertAdjacentHTML("afterend",`<p class="muted">Todavía no hay supervisores aprobados. Pida al administrador asignar el rol de supervisor.</p>`);
   }catch(e){selEl.innerHTML=`<option value="">No se pudo cargar (${esc(errMsg(e))})</option>`}
@@ -285,9 +296,10 @@ function viewForm(L){
       const rec={estado:"pendiente",tecnicoUid:user.uid,tecnicoNombre:profile.nombre,tecnicoEmail:user.email,supervisorUid:sup.value,supervisorNombre:sup.options[sup.selectedIndex].text.replace(" (admin)",""),
         grupo:d.grupo,equipo:d.equipo,fecha:d.fecha,tarea:d.tarea,data:d,firmaTecnico:pad.jpeg(),firmaTecnicoTs:now(),actualizado:serverTimestamp()};
       try{
-        let id;
-        if(L){id=L.id;await updateDoc(doc(db,"listas",id),rec)}
-        else{rec.creado=serverTimestamp();const r=await addDoc(collection(db,"listas"),rec);id=r.id;localStorage.removeItem(DRAFT)}
+        const ref=L?doc(db,"listas",L.id):doc(collection(db,"listas"));const id=ref.id;
+        if(!L)rec.creado=serverTimestamp();
+        await escribir(L?updateDoc(ref,rec):setDoc(ref,rec),"enviar la lista");
+        if(!L)localStorage.removeItem(DRAFT);
         toast(navigator.onLine?"Enviada ✅ El supervisor recibirá la notificación":"Guardada sin señal: se enviará al recuperar conexión");
         location.hash="#/lista/"+id;
       }catch(e){$("#send").disabled=false;aviso("No se pudo enviar",esc(errMsg(e)))}};
@@ -328,10 +340,10 @@ async function viewDetail(id){
   if(canSign){
     const pad=sigPad($("#sigS"),$("#sigSc"));
     $("#sign").onclick=async()=>{const n=$("#vbN").value.trim();if(!n){aviso("Falta su nombre","Escriba su nombre en V.B. Supervisor.");return}if(!pad.used){aviso("Falta su firma","Firme en el recuadro.");return}
-      $("#sign").disabled=true;try{await updateDoc(doc(db,"listas",id),{estado:"firmada",vbNombre:n,obsSupervisor:$("#vbO").value.trim(),firmaSupervisor:pad.jpeg(),firmaSupervisorTs:now(),actualizado:serverTimestamp()});
-        toast("Firmada ✅ El técnico recibirá la notificación");viewDetail(id)}catch(e){$("#sign").disabled=false;aviso("No se pudo firmar",esc(errMsg(e)))}};
+      $("#sign").disabled=true;try{await escribir(updateDoc(doc(db,"listas",id),{estado:"firmada",vbNombre:n,obsSupervisor:$("#vbO").value.trim(),firmaSupervisor:pad.jpeg(),firmaSupervisorTs:now(),actualizado:serverTimestamp()}),"firmar");
+        toast(navigator.onLine?"Firmada ✅ El técnico recibirá la notificación":"Firmada sin señal: se enviará al volver la conexión");viewDetail(id)}catch(e){$("#sign").disabled=false;aviso("No se pudo firmar",esc(errMsg(e)))}};
     $("#back").onclick=()=>{const o=$("#vbO").value.trim();if(!o){aviso("Escriba la observación","Explique en «Observaciones» qué debe corregir el técnico.");$("#vbO").focus();return}
-      confirmar("¿Devolver la lista?","El técnico recibirá la notificación para corregirla.","Devolver",async()=>{try{await updateDoc(doc(db,"listas",id),{estado:"devuelta",obsSupervisor:o,actualizado:serverTimestamp()});toast("Devuelta al técnico");viewDetail(id)}catch(e){aviso("No se pudo devolver",esc(errMsg(e)))}})};
+      confirmar("¿Devolver la lista?","El técnico recibirá la notificación para corregirla.","Devolver",async()=>{try{await escribir(updateDoc(doc(db,"listas",id),{estado:"devuelta",obsSupervisor:o,actualizado:serverTimestamp()}),"devolver");toast(navigator.onLine?"Devuelta al técnico":"Devuelta sin señal: se enviará al volver la conexión");viewDetail(id)}catch(e){aviso("No se pudo devolver",esc(errMsg(e)))}})};
   }
 }
 
