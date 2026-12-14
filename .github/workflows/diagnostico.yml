@@ -1,0 +1,33 @@
+name: Diagnóstico notificaciones
+on: workflow_dispatch
+jobs:
+  diag:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm install --no-audit --no-fund
+        working-directory: functions
+      - name: Credenciales
+        env:
+          SA: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+        run: printf '%s' "$SA" > "$RUNNER_TEMP/sa.json"
+      - name: Datos (sin información personal)
+        env:
+          GOOGLE_APPLICATION_CREDENTIALS: ${{ runner.temp }}/sa.json
+        run: node diag.js
+        working-directory: functions
+      - uses: google-github-actions/setup-gcloud@v2
+      - name: Registros de las funciones (últimas 24 h)
+        env:
+          GOOGLE_APPLICATION_CREDENTIALS: ${{ runner.temp }}/sa.json
+        run: |
+          gcloud auth activate-service-account --key-file="$RUNNER_TEMP/sa.json" -q
+          gcloud logging read 'resource.type="cloud_run_revision" AND (resource.labels.service_name="listanueva" OR resource.labels.service_name="listacambio") AND severity>=DEFAULT' \
+            --project lista-riesgos --freshness=1d --limit 40 --format='table(timestamp,resource.labels.service_name,severity,textPayload,jsonPayload.message)' || true
+          echo "--- Eventarc / errores ---"
+          gcloud logging read 'severity>=ERROR' --project lista-riesgos --freshness=1d --limit 15 --format='table(timestamp,resource.type,textPayload,jsonPayload.message,protoPayload.status.message)' || true
+      - if: always()
+        run: rm -f "$RUNNER_TEMP/sa.json"
