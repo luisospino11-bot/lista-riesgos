@@ -20,12 +20,14 @@ async function tokensDe(uids) {
 
 async function avisar(uids, title, body, ruta) {
   const tokens = await tokensDe(uids);
+  console.log(`avisar "${title}": ${tokens.length} celular(es)`);
   if (!tokens.length) return;
   const res = await admin.messaging().sendEachForMulticast({
     tokens,
     notification: {title, body},
     webpush: {
-      notification: {icon: APP_URL + "icon-192.png", badge: APP_URL + "icon-192.png", tag: ruta},
+      headers: {Urgency: "high", TTL: "86400"},
+      notification: {icon: APP_URL + "icon-192.png", badge: APP_URL + "icon-192.png", tag: ruta, requireInteraction: true, vibrate: [200, 100, 200]},
       fcmOptions: {link: APP_URL + "#" + ruta},
     },
     data: {ruta},
@@ -35,6 +37,7 @@ async function avisar(uids, title, body, ruta) {
     const c = r.error && r.error.code;
     if (c === "messaging/registration-token-not-registered" || c === "messaging/invalid-registration-token") malos.push(tokens[i]);
   });
+  console.log(`enviadas ${res.successCount}, fallidas ${res.failureCount}`);
   await Promise.all(malos.map((t) => db.collection("tokens").doc(t).delete()));
 }
 

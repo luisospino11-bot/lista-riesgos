@@ -148,24 +148,31 @@ async function initPush(){
       pushState=ios&&!pwa?"ios":"no";return}
     if(Notification.permission==="granted"){await registerToken();return}
     pushState=Notification.permission==="denied"?"bloqueado":"pedir";
-  }catch(e){pushState="error"}finally{renderPushBanner()}
+  }catch(e){pushState="error"}finally{renderPushBanner();if(pushState==="pedir"&&!window._pidio){window._pidio=1;askPush()}}
 }
 async function registerToken(){
   const reg=swReg||await navigator.serviceWorker.register("./firebase-messaging-sw.js");
   await navigator.serviceWorker.ready;
   const messaging=getMessaging(fbApp);
   const tok=await getToken(messaging,{vapidKey:VAPID,serviceWorkerRegistration:reg});
-  if(tok){await setDoc(doc(db,"tokens",tok),{uid:user.uid,ua:navigator.userAgent.slice(0,160),actualizado:serverTimestamp()});localStorage.setItem("art_tok",tok);pushState="ok"}
+  if(tok){await setDoc(doc(db,"tokens",tok),{uid:user.uid,ua:navigator.userAgent.slice(0,160),actualizado:serverTimestamp()});localStorage.setItem("art_tok",tok);pushState="ok";
+    if(!profile.push)try{await updateDoc(doc(db,"users",user.uid),{push:true,pushTs:serverTimestamp()})}catch(e){}}
   onMessage(messaging,p=>{const n=p.notification||{};toast(`${n.title||""} ${n.body||""}`.trim())});
 }
+function askPush(){
+  openSheet(`<h3>🔔 Active las notificaciones</h3><p>${isSup()?"<b>Como supervisor es indispensable:</b> así le avisa el celular apenas un técnico le envíe una lista para firmar.":"Así se entera al instante cuando le firmen o le devuelvan una lista."}</p>
+   <button class="big b1" id="aP">Activar ahora</button><button class="big bo" id="nP">Más tarde</button>`);
+  $("#nP").onclick=closeSheet;
+  $("#aP").onclick=async()=>{$("#aP").disabled=true;try{const r=await Notification.requestPermission();if(r==="granted"){await registerToken();toast("Notificaciones activadas ✅")}else pushState="bloqueado"}catch(e){}closeSheet();renderPushBanner()}}
 function pushBannerHTML(){
-  if(pushState==="pedir")return`<div class="banner push"><b>🔔 Active las notificaciones</b><br><span class="muted">Para enterarse cuando le lleguen listas para firmar o cuando le firmen las suyas.</span><button class="big b1" id="btnPush">Activar notificaciones</button></div>`;
+  if(pushState==="pedir")return`<div class="banner ${isSup()?"alert":"push"}"><b>🔔 Active las notificaciones${isSup()?" · los técnicos esperan su firma":""}</b><br><span class="muted">Para enterarse cuando le lleguen listas para firmar o cuando le firmen las suyas.</span><button class="big b1" id="btnPush">Activar notificaciones</button></div>`;
   if(pushState==="bloqueado")return`<div class="banner alert"><b>🔕 Notificaciones bloqueadas</b><br><span class="muted">Actívelas en el candado de la barra de direcciones → Permisos → Notificaciones → Permitir, y recargue.</span></div>`;
   if(pushState==="ios")return`<div class="banner alert"><b>📱 En iPhone</b><br><span class="muted">Para recibir notificaciones toque Compartir → «Agregar a inicio» y abra la app desde ese ícono.</span></div>`;
   return"";
 }
 function renderPushBanner(){const b=$("#pushB");if(!b)return;b.innerHTML=pushBannerHTML();const btn=$("#btnPush");if(btn)btn.onclick=async()=>{
-  btn.disabled=true;try{const r=await Notification.requestPermission();if(r==="granted"){await registerToken();toast("Notificaciones activadas ✅")}else pushState="bloqueado"}catch(e){aviso("No se pudieron activar",esc(errMsg(e)))}renderPushBanner()}}
+  btn.disabled=true;try{const r=await Notification.requestPermission();if(r==="granted"){await registerToken();toast("Notificaciones activadas ✅")}else pushState="bloqueado"}catch(e){aviso("No se pudieron activar",esc(errMsg(e)))}renderPushBanner()}
+  const t=$("#testP");if(t)t.onclick=()=>toast("Notificaciones activas en este celular ✅")}
 
 /* ---------- Listas ---------- */
 function card(L){const [et,cl]=ESTADOS[L.estado]||[L.estado,""];
@@ -258,10 +265,11 @@ function sigPad(c,clearBtn){
 async function loadSupervisors(selEl,current){
   try{let l=[];
     try{const s=await getDocs(query(collection(db,"users"),where("rol","in",["supervisor","admin"])));
-      l=s.docs.map(d=>({uid:d.id,...d.data()})).filter(u=>u.aprobado&&u.uid!==user.uid).sort((a,b)=>a.nombre.localeCompare(b.nombre)).map(u=>({uid:u.uid,nombre:u.nombre,rol:u.rol}));
+      l=s.docs.map(d=>({uid:d.id,...d.data()})).filter(u=>u.aprobado&&u.uid!==user.uid).sort((a,b)=>a.nombre.localeCompare(b.nombre)).map(u=>({uid:u.uid,nombre:u.nombre,rol:u.rol,push:!!u.push}));
       if(l.length)localStorage.setItem("art_sups",JSON.stringify(l))}catch(e){}
     if(!l.length)try{l=JSON.parse(localStorage.getItem("art_sups")||"[]")}catch(e){}
-    selEl.innerHTML=`<option value="">— Escoja —</option>`+l.map(u=>`<option value="${u.uid}"${u.uid===current?" selected":""}>${esc(u.nombre)}${u.rol==="admin"?" (admin)":""}</option>`).join("");
+    selEl.innerHTML=`<option value="">— Escoja —</option>`+l.map(u=>`<option value="${u.uid}" data-push="${u.push?1:0}"${u.uid===current?" selected":""}>${u.push?"🔔":"🔕"} ${esc(u.nombre)}${u.rol==="admin"?" (admin)":""}</option>`).join("");
+    selEl.insertAdjacentHTML("afterend",`<p class="muted">🔔 recibe la notificación al instante · 🔕 todavía no activó las notificaciones: avísele por WhatsApp.</p>`);
     if(!l.length)selEl.insertAdjacentHTML("afterend",`<p class="muted">Todavía no hay supervisores aprobados. Pida al administrador asignar el rol de supervisor.</p>`);
   }catch(e){selEl.innerHTML=`<option value="">No se pudo cargar (${esc(errMsg(e))})</option>`}
 }
@@ -293,19 +301,28 @@ function viewForm(L){
     if(miss.length){aviso("Falta completar",`<ul style="padding-left:18px;margin:6px 0">${miss.slice(0,12).map(m=>`<li>${esc(m)}</li>`).join("")}${miss.length>12?`<li>… y ${miss.length-12} más</li>`:""}</ul>`);return}
     const go=async()=>{
       $("#send").disabled=true;
-      const rec={estado:"pendiente",tecnicoUid:user.uid,tecnicoNombre:profile.nombre,tecnicoEmail:user.email,supervisorUid:sup.value,supervisorNombre:sup.options[sup.selectedIndex].text.replace(" (admin)",""),
+      const rec={estado:"pendiente",tecnicoUid:user.uid,tecnicoNombre:profile.nombre,tecnicoEmail:user.email,supervisorUid:sup.value,supervisorNombre:sup.options[sup.selectedIndex].text.replace(" (admin)","").replace(/^[🔔🔕]\s*/u,""),
         grupo:d.grupo,equipo:d.equipo,fecha:d.fecha,tarea:d.tarea,data:d,firmaTecnico:pad.jpeg(),firmaTecnicoTs:now(),actualizado:serverTimestamp()};
       try{
         const ref=L?doc(db,"listas",L.id):doc(collection(db,"listas"));const id=ref.id;
         if(!L)rec.creado=serverTimestamp();
         await escribir(L?updateDoc(ref,rec):setDoc(ref,rec),"enviar la lista");
         if(!L)localStorage.removeItem(DRAFT);
-        toast(navigator.onLine?"Enviada ✅ El supervisor recibirá la notificación":"Guardada sin señal: se enviará al recuperar conexión");
+        const conPush=sup.options[sup.selectedIndex].dataset.push==="1";
         location.hash="#/lista/"+id;
+        if(conPush)toast(navigator.onLine?"Enviada ✅ Al supervisor le llegó la notificación":"Guardada sin señal: se enviará al recuperar conexión");
+        else setTimeout(()=>avisarWA(rec.supervisorNombre,id,d.equipo),400);
       }catch(e){$("#send").disabled=false;aviso("No se pudo enviar",esc(errMsg(e)))}};
     if(PRE.some((t,i)=>d["pre"+i]==="NO")||d.conciencia==="NO")confirmar("Hay respuestas en NO","Si alguna pregunta previa es NO, consulte con su supervisor antes de iniciar. ¿Enviar de todas formas?","Enviar",go);else go();
   };
 }
+
+function avisarWA(nombre,id,equipo){
+  const link=location.origin+location.pathname+"#/lista/"+id;
+  const txt=`📋 ${nombre}, le envié la lista de chequeo de riesgos para su firma (${equipo||""}). Ábrala aquí: ${link}`;
+  openSheet(`<h3>🔕 ${esc(nombre)} no tiene notificaciones</h3><p>La lista quedó enviada, pero su celular no le avisa. Mándele el enlace por WhatsApp para que firme ya.</p>
+   <a class="big b2" style="text-align:center;text-decoration:none" href="https://wa.me/?text=${encodeURIComponent(txt)}" target="_blank" rel="noopener">🟢 Avisar por WhatsApp</a><button class="big bo" id="cW">Cerrar</button>`);
+  $("#cW").onclick=closeSheet}
 
 /* ---------- Detalle ---------- */
 async function viewDetail(id){
@@ -319,6 +336,7 @@ async function viewDetail(id){
    <span>Enviada</span><b>${esc(L.firmaTecnicoTs||"")}</b>${L.firmaSupervisorTs?`<span>Firmada</span><b>${esc(L.firmaSupervisorTs)}</b>`:""}</div>
    ${L.obsSupervisor?`<div class="banner ${L.estado==="devuelta"?"alert":"okb"}" style="margin:10px 0 0"><b>Observación del supervisor:</b><br>${esc(L.obsSupervisor)}</div>`:""}
    ${canFix?`<button class="big b1" id="fix">✏️ Corregir y reenviar</button>`:""}
+   ${L.estado==="pendiente"&&L.tecnicoUid===user.uid?`<button class="big bo" id="waS">🟢 Recordarle al supervisor por WhatsApp</button>`:""}
    <button class="big b2" id="pdfS">📲 Compartir PDF</button><button class="big bo" id="pdfD">💾 Descargar PDF</button></div>
    ${canSign?`<section class="sec supbox"><h2>✍️ Visto bueno del supervisor</h2><div class="body">
     <p class="muted" style="margin-top:0">Revise la lista (abajo) y firme.</p>
@@ -337,6 +355,7 @@ async function viewDetail(id){
     try{if(navigator.canShare&&navigator.canShare({files:[f]})){await navigator.share({files:[f],title:f.name,text:txt});return}}catch(e){if(e.name==="AbortError")return}
     $("#pdfD").click()};
   if(canFix)$("#fix").onclick=()=>viewForm(L);
+  if($("#waS"))$("#waS").onclick=()=>avisarWA(L.supervisorNombre,id,L.equipo);
   if(canSign){
     const pad=sigPad($("#sigS"),$("#sigSc"));
     $("#sign").onclick=async()=>{const n=$("#vbN").value.trim();if(!n){aviso("Falta su nombre","Escriba su nombre en V.B. Supervisor.");return}if(!pad.used){aviso("Falta su firma","Firme en el recuadro.");return}
@@ -352,7 +371,7 @@ function viewUsers(){
   main.innerHTML=`<h2 class="ttl">Usuarios</h2><p class="muted">Apruebe a cada trabajador escogiendo su rol. «Sin aprobar» no puede entrar.</p><div id="items"><div class="spin">Cargando…</div></div>`;
   unsubView=onSnapshot(collection(db,"users"),s=>{
     const us=s.docs.map(d=>({uid:d.id,...d.data()})).sort((a,b)=>(a.aprobado===b.aprobado?a.nombre.localeCompare(b.nombre):a.aprobado?1:-1));
-    $("#items").innerHTML=us.map(u=>`<div class="user" data-uid="${u.uid}"><b>${esc(u.nombre)}</b>${u.aprobado?"":` <span class="badge warn">Nuevo</span>`}<div class="muted">${esc(u.email)}</div>
+    $("#items").innerHTML=us.map(u=>`<div class="user" data-uid="${u.uid}"><b>${esc(u.nombre)}</b> ${u.push?`<span class="badge ok">🔔 Notificaciones</span>`:`<span class="badge bad">🔕 Sin notificaciones</span>`}${u.aprobado?"":` <span class="badge warn">Nuevo</span>`}<div class="muted">${esc(u.email)}</div>
      <div class="row2" style="margin-top:8px"><div><label class="f">Rol</label><select data-f="rol">${Object.entries(ROLES).map(([k,v])=>`<option value="${k}"${u.rol===k?" selected":""}>${v}</option>`).join("")}</select></div>
      <div><label class="f">Grupo</label><select data-f="grupo"><option value="">—</option>${["1","2","3"].map(g=>`<option${u.grupo===g?" selected":""}>${g}</option>`).join("")}</select></div></div></div>`).join("");
   },e=>{$("#items").innerHTML=`<div class="card">${esc(errMsg(e))}</div>`});

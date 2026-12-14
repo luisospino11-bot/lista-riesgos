@@ -13,7 +13,7 @@ service cloud.firestore {
         && request.resource.data.rol == 'pendiente' && request.resource.data.aprobado == false
         && request.resource.data.email == request.auth.token.email;
       allow update: if rol('admin')
-        || (signed() && request.auth.uid == uid && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['nombre']));
+        || (signed() && request.auth.uid == uid && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['nombre', 'push', 'pushTs']));
       allow delete: if rol('admin');
     }
 
