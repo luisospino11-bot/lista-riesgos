@@ -60,15 +60,16 @@ $("#btnOut").textContent="👤 Cuenta";
 $("#btnOut").onclick=()=>{location.hash="#/cuenta"};
 
 function viewLogin(mode="in"){
-  stopView();$("#tabs").hidden=true;$("#btnOut").hidden=true;$("#who").textContent="FORM-SST-321";
+  stopView();$("#tabs").hidden=true;$("#btnOut").hidden=true;$("#who").textContent="FORM-SST-321 · Piloto";
   const mem=localStorage.getItem("art_email")||"";
-  main.innerHTML=`<form class="card login" id="lF" autocomplete="on">
-   <img src="icon-192.png" alt=""><h2>Análisis de riesgos</h2>
-   <p class="muted">Lista de chequeo FORM-SST-321<br>Ingrese con su correo <b>@${DOMAIN}</b></p>
+  main.innerHTML=`<div class="hero"><img src="icon-192.png" alt=""><h2>Análisis de Riesgos</h2><p>Lista de chequeo FORM-SST-321 · Mantenimiento equipo fijo</p><p>Proyectos Especiales</p><span class="pill">PILOTO</span></div>
+   <form class="card login withhero" id="lF" autocomplete="on">
+   <p class="muted" style="margin-top:0">${mode==="up"?"Cree su cuenta":"Ingrese"} con su correo <b>@${DOMAIN}</b></p>
    ${mode==="up"?`<label class="f">Nombre completo</label><input type="text" id="lN" name="name" autocomplete="name" placeholder="Ej: Luis Andrés Ospino Cobo">`:""}
    <label class="f">Correo corporativo</label><input type="email" id="lE" name="username" autocomplete="username" placeholder="nombre@${DOMAIN}" value="${esc(mem)}">
    <label class="f">Contraseña</label><div style="position:relative"><input type="password" id="lP" name="password" autocomplete="${mode==="up"?"new-password":"current-password"}" placeholder="${mode==="up"?"Mínimo 6 caracteres":""}" style="padding-right:56px">
    <button type="button" id="lEye" aria-label="Mostrar contraseña" style="position:absolute;right:6px;top:6px;border:none;background:none;font-size:20px;padding:6px">👁</button></div>
+   <div class="secnote">🔒 ${mode==="up"?"<b>Cree una contraseña nueva, distinta a la de su correo corporativo.</b> Esta app es un piloto de Proyectos Especiales, no un sistema oficial de la empresa.":"Use la contraseña que creó <b>para esta app</b>, no la de su correo corporativo."}</div>
    <label class="chip on" style="margin-top:12px;display:inline-flex"><input type="checkbox" id="lR" checked>Recordar mi correo en este celular</label>
    <button type="submit" class="big b1" id="lGo">${mode==="up"?"Crear cuenta":"Entrar"}</button>
    <p class="err" id="lErr"></p>
