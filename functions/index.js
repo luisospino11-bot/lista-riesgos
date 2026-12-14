@@ -75,3 +75,20 @@ exports.usuarioNuevo = onDocumentCreated("users/{uid}", async (e) => {
   const u = e.data.data();
   await avisar(await uidsConRol(["admin"]), "👤 Usuario nuevo por aprobar", `${u.nombre || ""} – ${u.email || ""}`, "/usuarios");
 });
+
+exports.usuarioEliminar = onDocumentUpdated("users/{uid}", async (e) => {
+  const a = e.data.before.data();
+  const b = e.data.after.data();
+  if (!b.eliminar || a.eliminar) return;
+  const uid = e.params.uid;
+  try {
+    await admin.auth().deleteUser(uid);
+  } catch (x) {
+    if (x.code !== "auth/user-not-found") throw x;
+  }
+  const t = await db.collection("tokens").where("uid", "==", uid).get();
+  await Promise.all(t.docs.map((d) => d.ref.delete()));
+  await db.collection("eliminados").doc(uid).set({email: b.email || "", fecha: admin.firestore.FieldValue.serverTimestamp()});
+  await e.data.after.ref.delete();
+  console.log("usuario eliminado", uid.slice(0, 5));
+});

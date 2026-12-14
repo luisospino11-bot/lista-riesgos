@@ -54,30 +54,38 @@ function stopView(){if(unsubView){unsubView();unsubView=null}}
 if("serviceWorker" in navigator){navigator.serviceWorker.register("./firebase-messaging-sw.js").then(r=>{swReg=r}).catch(()=>{})}
 
 /* ---------- Autenticación ---------- */
-$("#btnOut").onclick=()=>confirmar("¿Cerrar sesión?","Dejará de recibir notificaciones en este celular hasta que vuelva a entrar.","Cerrar sesión",async()=>{
-  try{const t=localStorage.getItem("art_tok");if(t)await deleteDoc(doc(db,"tokens",t))}catch(e){}
-  localStorage.removeItem("art_tok");await signOut(auth)});
+async function salir(){try{const t=localStorage.getItem("art_tok");if(t)await deleteDoc(doc(db,"tokens",t))}catch(e){}
+  localStorage.removeItem("art_tok");sessionStorage.removeItem("art_unlock");await signOut(auth)}
+$("#btnOut").textContent="👤 Cuenta";
+$("#btnOut").onclick=()=>{location.hash="#/cuenta"};
 
 function viewLogin(mode="in"){
   stopView();$("#tabs").hidden=true;$("#btnOut").hidden=true;$("#who").textContent="FORM-SST-321";
-  main.innerHTML=`<div class="card login">
+  const mem=localStorage.getItem("art_email")||"";
+  main.innerHTML=`<form class="card login" id="lF" autocomplete="on">
    <img src="icon-192.png" alt=""><h2>Análisis de riesgos</h2>
    <p class="muted">Lista de chequeo FORM-SST-321<br>Ingrese con su correo <b>@${DOMAIN}</b></p>
-   ${mode==="up"?`<label class="f">Nombre completo</label><input type="text" id="lN" autocomplete="name" placeholder="Ej: Luis Andrés Ospino Cobo">`:""}
-   <label class="f">Correo corporativo</label><input type="email" id="lE" autocomplete="email" placeholder="nombre@${DOMAIN}">
-   <label class="f">Contraseña</label><input type="password" id="lP" autocomplete="${mode==="up"?"new-password":"current-password"}" placeholder="${mode==="up"?"Mínimo 6 caracteres":""}">
-   <button class="big b1" id="lGo">${mode==="up"?"Crear cuenta":"Entrar"}</button>
+   ${mode==="up"?`<label class="f">Nombre completo</label><input type="text" id="lN" name="name" autocomplete="name" placeholder="Ej: Luis Andrés Ospino Cobo">`:""}
+   <label class="f">Correo corporativo</label><input type="email" id="lE" name="username" autocomplete="username" placeholder="nombre@${DOMAIN}" value="${esc(mem)}">
+   <label class="f">Contraseña</label><div style="position:relative"><input type="password" id="lP" name="password" autocomplete="${mode==="up"?"new-password":"current-password"}" placeholder="${mode==="up"?"Mínimo 6 caracteres":""}" style="padding-right:56px">
+   <button type="button" id="lEye" aria-label="Mostrar contraseña" style="position:absolute;right:6px;top:6px;border:none;background:none;font-size:20px;padding:6px">👁</button></div>
+   <label class="chip on" style="margin-top:12px;display:inline-flex"><input type="checkbox" id="lR" checked>Recordar mi correo en este celular</label>
+   <button type="submit" class="big b1" id="lGo">${mode==="up"?"Crear cuenta":"Entrar"}</button>
    <p class="err" id="lErr"></p>
-   <button class="link" id="lSw">${mode==="up"?"Ya tengo cuenta":"Crear cuenta nueva"}</button>
-   ${mode==="in"?`<button class="link" id="lFg">Olvidé mi contraseña</button>`:""}
-  </div>`;
+   <button type="button" class="link" id="lSw">${mode==="up"?"Ya tengo cuenta":"Crear cuenta nueva"}</button>
+   ${mode==="in"?`<button type="button" class="link" id="lFg">Olvidé mi contraseña</button>`:""}
+   <p class="muted" style="font-size:12px">Al entrar, la sesión queda abierta en este celular. Chrome le ofrecerá guardar la contraseña.</p>
+  </form>`;
   const err=t=>$("#lErr").textContent=t;
+  $("#lEye").onclick=()=>{const p=$("#lP");p.type=p.type==="password"?"text":"password"};
+  $("#lR").onchange=e=>e.target.parentNode.classList.toggle("on",e.target.checked);
   $("#lSw").onclick=()=>viewLogin(mode==="up"?"in":"up");
-  if($("#lFg"))$("#lFg").onclick=async()=>{const e=$("#lE").value.trim();if(!e){err("Escriba su correo y toque de nuevo «Olvidé mi contraseña».");return}
-    try{await sendPasswordResetEmail(auth,e);aviso("Correo enviado","Revise su bandeja (y la carpeta de spam) para cambiar la contraseña.")}catch(x){err(errMsg(x))}};
-  $("#lGo").onclick=async()=>{
+  if($("#lFg"))$("#lFg").onclick=()=>recuperar($("#lE").value.trim());
+  $("#lF").onsubmit=async ev=>{
+    ev.preventDefault();
     const e=$("#lE").value.trim().toLowerCase(),p=$("#lP").value;err("");
     if(!e.endsWith("@"+DOMAIN)){err("Use su correo corporativo @"+DOMAIN);return}
+    if($("#lR").checked)localStorage.setItem("art_email",e);else localStorage.removeItem("art_email");
     $("#lGo").disabled=true;
     try{
       if(mode==="up"){
@@ -86,8 +94,43 @@ function viewLogin(mode="in"){
         await updateProfile(c.user,{displayName:n});
         await setDoc(doc(db,"users",c.user.uid),{email:c.user.email,nombre:n,rol:"pendiente",aprobado:false,grupo:"",creado:serverTimestamp()});
       }else await signInWithEmailAndPassword(auth,e,p);
+      sessionStorage.setItem("art_unlock","1");
+      if(window.PasswordCredential)try{await navigator.credentials.store(new PasswordCredential({id:e,password:p,name:e}))}catch(x){}
     }catch(x){err(errMsg(x));$("#lGo").disabled=false}
   };
+}
+async function recuperar(e){
+  if(!e||!e.includes("@")){aviso("Escriba su correo","Escriba su correo corporativo arriba y toque de nuevo «Olvidé mi contraseña».");return}
+  try{await sendPasswordResetEmail(auth,e.toLowerCase());aviso("Correo enviado",`Le enviamos a <b>${esc(e)}</b> un enlace para crear una contraseña nueva. Revise la bandeja de entrada y la carpeta de <b>spam</b> o <b>correo no deseado</b>; puede tardar unos minutos.`)}
+  catch(x){aviso("No se pudo enviar",esc(errMsg(x)))}
+}
+
+/* ---------- Huella (desbloqueo en este celular) ---------- */
+const B64=a=>btoa(String.fromCharCode(...new Uint8Array(a))).replace(/\+/g,"-").replace(/\//g,"_").replace(/=+$/,"");
+const UB64=s=>Uint8Array.from(atob(s.replace(/-/g,"+").replace(/_/g,"/")),c=>c.charCodeAt(0));
+const rnd=()=>crypto.getRandomValues(new Uint8Array(32));
+function bioCfg(){try{return JSON.parse(localStorage.getItem("art_bio")||"null")}catch(e){return null}}
+async function bioDisponible(){try{return !!(window.PublicKeyCredential&&await PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable())}catch(e){return false}}
+async function bioActivar(){
+  const c=await navigator.credentials.create({publicKey:{challenge:rnd(),rp:{name:"Análisis de Riesgos",id:location.hostname},
+    user:{id:new TextEncoder().encode(user.uid),name:user.email,displayName:profile.nombre},
+    pubKeyCredParams:[{type:"public-key",alg:-7},{type:"public-key",alg:-257}],
+    authenticatorSelection:{authenticatorAttachment:"platform",userVerification:"required",residentKey:"preferred"},timeout:60000}});
+  localStorage.setItem("art_bio",JSON.stringify({uid:user.uid,id:B64(c.rawId)}));
+}
+async function bioVerificar(cfg){
+  await navigator.credentials.get({publicKey:{challenge:rnd(),rpId:location.hostname,allowCredentials:[{type:"public-key",id:UB64(cfg.id)}],userVerification:"required",timeout:60000}});
+}
+function bioPantalla(u,cfg){
+  return new Promise(res=>{
+    $("#tabs").hidden=true;$("#btnOut").hidden=true;
+    main.innerHTML=`<div class="card login"><img src="icon-192.png" alt=""><h2>Hola de nuevo</h2><p class="muted">${esc(u.email)}</p>
+     <button class="big b1" id="bGo" style="font-size:18px">☝️ Entrar con huella</button><p class="err" id="bErr"></p>
+     <button class="link" id="bPw">Entrar con contraseña</button></div>`;
+    const go=async()=>{$("#bErr").textContent="";try{await bioVerificar(cfg);sessionStorage.setItem("art_unlock","1");res(true)}catch(e){$("#bErr").textContent="No se reconoció. Toque el botón para intentar de nuevo."}};
+    $("#bGo").onclick=go;$("#bPw").onclick=async()=>{await salir();res(false)};
+    go();
+  });
 }
 
 onAuthStateChanged(auth,async u=>{
@@ -96,17 +139,41 @@ onAuthStateChanged(auth,async u=>{
   user=u;profile=null;
   if(!u){viewLogin();return}
   if(!String(u.email).toLowerCase().endsWith("@"+DOMAIN)){await signOut(auth);aviso("Correo no permitido","Solo se permiten correos @"+DOMAIN);return}
+  const cfg=bioCfg();
+  if(cfg&&cfg.uid===u.uid&&!sessionStorage.getItem("art_unlock")){if(!(await bioPantalla(u,cfg)))return}
   main.innerHTML=`<div class="spin">Cargando…</div>`;
+  let habia=false;
   unsubProfile=onSnapshot(doc(db,"users",u.uid),async s=>{
     if(!s.exists()){
-      try{await setDoc(doc(db,"users",u.uid),{email:u.email,nombre:u.displayName||u.email.split("@")[0],rol:"pendiente",aprobado:false,grupo:"",creado:serverTimestamp()})}catch(e){}
+      if(habia){aviso("Cuenta eliminada","El administrador eliminó esta cuenta.");await salir();return}
+      try{await setDoc(doc(db,"users",u.uid),{email:u.email,nombre:u.displayName||u.email.split("@")[0],rol:"pendiente",aprobado:false,grupo:"",creado:serverTimestamp()})}
+      catch(e){aviso("Cuenta eliminada","Esta cuenta fue eliminada. Pida al administrador que lo vuelva a aprobar.");await salir()}
       return}
-    const prev=profile;profile=s.data();
+    habia=true;const prev=profile;profile=s.data();
     $("#who").textContent=`${profile.nombre} · ${ROLES[profile.rol]||""}`;$("#btnOut").hidden=false;
     if(!profile.aprobado){viewPending();return}
     if(!prev||!prev.aprobado||prev.rol!==profile.rol){buildTabs();initPush();route()}
   },e=>{main.innerHTML=`<div class="card"><b>No se pudo cargar su perfil.</b><p class="muted">${esc(errMsg(e))}</p></div>`});
 });
+
+/* ---------- Mi cuenta ---------- */
+async function viewCuenta(){
+  const cfg=bioCfg(),on=!!(cfg&&cfg.uid===user.uid),disp=await bioDisponible();
+  main.innerHTML=`<h2 class="ttl">Mi cuenta</h2>
+  <div class="card"><div class="meta"><span>Nombre</span><b>${esc(profile.nombre)}</b><span>Correo</span><b>${esc(user.email)}</b><span>Rol</span><b>${ROLES[profile.rol]||""}</b><span>Grupo</span><b>${esc(profile.grupo||"—")}</b>
+   <span>Notificaciones</span><b>${pushState==="ok"?"🔔 Activas en este celular":"🔕 No activas"}</b></div></div>
+  <div class="card"><h3 style="margin:0 0 6px">☝️ Entrar con huella</h3>
+   <p class="muted">${disp?(on?"Activado: al abrir la app se pide su huella (o el desbloqueo del celular).":"Use su huella o el desbloqueo del celular en lugar de la contraseña cada vez que abra la app."):"Este celular o navegador no permite usar la huella aquí."}</p>
+   ${disp?(on?`<button class="big bo" id="bioOff">Desactivar huella</button>`:`<button class="big b1" id="bioOn">Activar huella</button>`):""}</div>
+  <div class="card"><h3 style="margin:0 0 6px">🔑 Contraseña</h3><p class="muted">Le llega un enlace a su correo para crear una contraseña nueva.</p><button class="big bo" id="cPw">Cambiar contraseña</button></div>
+  ${pushState!=="ok"?`<div id="pushB">${pushBannerHTML()}</div>`:""}
+  <button class="big b4" id="cOut">Cerrar sesión</button>`;
+  renderPushBanner();
+  if($("#bioOn"))$("#bioOn").onclick=async()=>{try{await bioActivar();sessionStorage.setItem("art_unlock","1");toast("Huella activada ✅");viewCuenta()}catch(e){aviso("No se pudo activar",e.name==="NotAllowedError"?"Se canceló o no se reconoció la huella. Intente de nuevo.":esc(e.message))}};
+  if($("#bioOff"))$("#bioOff").onclick=()=>{localStorage.removeItem("art_bio");toast("Huella desactivada");viewCuenta()};
+  $("#cPw").onclick=()=>recuperar(user.email);
+  $("#cOut").onclick=()=>confirmar("¿Cerrar sesión?","Dejará de recibir notificaciones en este celular hasta que vuelva a entrar.","Cerrar sesión",salir);
+}
 
 function viewPending(){
   stopView();$("#tabs").hidden=true;
@@ -133,6 +200,7 @@ function route(){
   $$("#tabs a").forEach(a=>a.classList.toggle("on",h.startsWith(a.dataset.h)));
   const m=h.match(/^#\/lista\/([\w-]+)/);
   if(m)return viewDetail(m[1]);
+  if(h.startsWith("#/cuenta"))return viewCuenta();
   if(h.startsWith("#/nueva"))return viewForm(null);
   if(h.startsWith("#/firmar")&&isSup())return viewList("firmar");
   if(h.startsWith("#/todas")&&canSeeAll())return viewList("todas");
@@ -371,10 +439,14 @@ function viewUsers(){
   main.innerHTML=`<h2 class="ttl">Usuarios</h2><p class="muted">Apruebe a cada trabajador escogiendo su rol. «Sin aprobar» no puede entrar.</p><div id="items"><div class="spin">Cargando…</div></div>`;
   unsubView=onSnapshot(collection(db,"users"),s=>{
     const us=s.docs.map(d=>({uid:d.id,...d.data()})).sort((a,b)=>(a.aprobado===b.aprobado?a.nombre.localeCompare(b.nombre):a.aprobado?1:-1));
-    $("#items").innerHTML=us.map(u=>`<div class="user" data-uid="${u.uid}"><b>${esc(u.nombre)}</b> ${u.push?`<span class="badge ok">🔔 Notificaciones</span>`:`<span class="badge bad">🔕 Sin notificaciones</span>`}${u.aprobado?"":` <span class="badge warn">Nuevo</span>`}<div class="muted">${esc(u.email)}</div>
+    $("#items").innerHTML=us.map(u=>`<div class="user" data-uid="${u.uid}"><b>${esc(u.nombre)}</b> ${u.push?`<span class="badge ok">🔔 Notificaciones</span>`:`<span class="badge bad">🔕 Sin notificaciones</span>`}${u.aprobado?"":` <span class="badge warn">Nuevo</span>`}<div class="muted">${esc(u.email)}</div>${u.eliminar?`<p class="err" style="text-align:left">Eliminando…</p>`:""}
      <div class="row2" style="margin-top:8px"><div><label class="f">Rol</label><select data-f="rol">${Object.entries(ROLES).map(([k,v])=>`<option value="${k}"${u.rol===k?" selected":""}>${v}</option>`).join("")}</select></div>
-     <div><label class="f">Grupo</label><select data-f="grupo"><option value="">—</option>${["1","2","3"].map(g=>`<option${u.grupo===g?" selected":""}>${g}</option>`).join("")}</select></div></div></div>`).join("");
+     <div><label class="f">Grupo</label><select data-f="grupo"><option value="">—</option>${["1","2","3"].map(g=>`<option${u.grupo===g?" selected":""}>${g}</option>`).join("")}</select></div></div>
+     ${u.uid!==user.uid&&!u.eliminar?`<button class="mini" data-del="${u.uid}" data-n="${esc(u.nombre)}" style="color:var(--rojo);border-color:var(--rojo);margin-top:10px">🗑 Eliminar usuario</button>`:""}</div>`).join("");
   },e=>{$("#items").innerHTML=`<div class="card">${esc(errMsg(e))}</div>`});
+  $("#items").addEventListener("click",e=>{const b=e.target.closest("[data-del]");if(!b)return;
+    confirmar(`¿Eliminar a ${b.dataset.n}?`,"Se borra su cuenta y ya no podrá entrar. Las listas que llenó o firmó se conservan.","Eliminar",async()=>{
+      try{await updateDoc(doc(db,"users",b.dataset.del),{eliminar:true});toast("Eliminando usuario…")}catch(x){aviso("No se pudo eliminar",esc(errMsg(x)))}})});
   $("#items").addEventListener("change",async e=>{const s=e.target,box=s.closest("[data-uid]");if(!box)return;const uid=box.dataset.uid,fld=s.dataset.f,v=s.value;
     const go=async()=>{try{await updateDoc(doc(db,"users",uid),fld==="rol"?{rol:v,aprobado:v!=="pendiente"}:{grupo:v});toast("Guardado ✅")}catch(x){aviso("No se pudo guardar",esc(errMsg(x)))}};
     if(uid===user.uid&&fld==="rol"&&v!=="admin")confirmar("¿Quitarse el rol de administrador?","Perderá acceso a esta pantalla.","Sí, cambiar",go);else go()});

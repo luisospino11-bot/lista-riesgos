@@ -10,11 +10,16 @@ service cloud.firestore {
     match /users/{uid} {
       allow read: if ok() || (signed() && request.auth.uid == uid);
       allow create: if corp() && request.auth.uid == uid
+        && !exists(/databases/$(database)/documents/eliminados/$(uid))
         && request.resource.data.rol == 'pendiente' && request.resource.data.aprobado == false
         && request.resource.data.email == request.auth.token.email;
       allow update: if rol('admin')
         || (signed() && request.auth.uid == uid && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['nombre', 'push', 'pushTs']));
       allow delete: if rol('admin');
+    }
+
+    match /eliminados/{uid} {
+      allow read, write: if false;
     }
 
     match /tokens/{t} {
