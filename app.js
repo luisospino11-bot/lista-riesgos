@@ -382,7 +382,8 @@ function viewForm(L){
         if(conPush)toast(navigator.onLine?"Enviada ✅ Al supervisor le llegó la notificación":"Guardada sin señal: se enviará al recuperar conexión");
         else setTimeout(()=>avisarWA(rec.supervisorNombre,id,d.equipo),400);
       }catch(e){$("#send").disabled=false;aviso("No se pudo enviar",esc(errMsg(e)))}};
-    if(PRE.some((t,i)=>d["pre"+i]==="NO")||d.conciencia==="NO")confirmar("Hay respuestas en NO","Si alguna pregunta previa es NO, consulte con su supervisor antes de iniciar. ¿Enviar de todas formas?","Enviar",go);else go();
+    if(d.conciencia==="NO"){aviso("🛑 PARE","Respondió que este análisis de riesgo <b>no</b> lo hizo a conciencia. No inicie la tarea: repita el análisis o consulte con su supervisor. La lista no se puede enviar hasta que responda SI.");return}
+    if(PRE.some((t,i)=>d["pre"+i]==="NO"))confirmar("Hay respuestas en NO","Si alguna pregunta previa es NO, consulte con su supervisor antes de iniciar. ¿Enviar de todas formas?","Enviar",go);else go();
   };
 }
 
