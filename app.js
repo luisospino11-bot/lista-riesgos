@@ -11,7 +11,7 @@ const VAPID="BLpiQ33yLp0A7Pw3a7FPpgcm6r8rLFQszlePRXlz-HL0JQ9rkHB4MfQtFAltmRn2HuO
 const DOMAIN="global.komatsu";
 const ROLES={pendiente:"Sin aprobar",tecnico:"Técnico",supervisor:"Supervisor",soma:"SOMA",admin:"Administrador"};
 const ESTADOS={pendiente:["Por firmar","warn"],firmada:["Firmada","ok"],devuelta:["Devuelta","bad"]};
-const DRAFT="art_borrador_v1";
+const DRAFT="art_borrador_v1",DRAFT_PREV="art_borrador_prev_v1";
 
 const fbApp=initializeApp(firebaseConfig);
 const auth=getAuth(fbApp);
@@ -345,12 +345,20 @@ async function loadSupervisors(selEl,current){
 
 function flat(L){return{...(L.data||{}),tecnico:L.tecnicoNombre,supervisor:L.supervisorNombre,vb:L.vbNombre,sup_obs:L.obsSupervisor,sig1:L.firmaTecnico,sig1_ts:L.firmaTecnicoTs,sig2:L.firmaSupervisor,sig2_ts:L.firmaSupervisorTs}}
 
-function viewForm(L){
-  let draft={};
-  if(L)draft=flat(L);else{try{draft=JSON.parse(localStorage.getItem(DRAFT)||"{}")}catch(e){}if(!draft.fecha)draft.fecha=today();if(!draft.grupo)draft.grupo=profile.grupo||""}
+function viewForm(L,seguir){
+  let draft={},prev=null;
+  const lleno=d=>d&&Object.keys(d).some(k=>!["fecha","grupo","tecnico","_sup"].includes(k)&&d[k]!==""&&d[k]!=null);
+  if(L)draft=flat(L);else{
+    try{
+      if(seguir){draft=JSON.parse(localStorage.getItem(DRAFT_PREV)||"{}");localStorage.removeItem(DRAFT_PREV)}
+      else{const viejo=JSON.parse(localStorage.getItem(DRAFT)||"{}");if(lleno(viejo))localStorage.setItem(DRAFT_PREV,JSON.stringify(viejo));localStorage.removeItem(DRAFT)}
+      prev=JSON.parse(localStorage.getItem(DRAFT_PREV)||"null");if(!lleno(prev))prev=null;
+    }catch(e){}
+    if(!draft.fecha)draft.fecha=today();if(!draft.grupo)draft.grupo=profile.grupo||""}
   draft.tecnico=profile.nombre;
   main.innerHTML=`<h2 class="ttl">${L?"Corregir y reenviar":"Nueva lista de chequeo"}</h2>
    ${L&&L.obsSupervisor?`<div class="banner alert"><b>↩️ Observación del supervisor:</b><br>${esc(L.obsSupervisor)}</div>`:""}
+   ${prev?`<div class="banner push"><b>📝 Tiene una lista sin terminar</b><br><span class="muted">${esc([prev.fecha,prev.equipo].filter(Boolean).join(" · ")||"Sin enviar")}</span><button type="button" class="mini" id="seguir">Continuar esa lista</button></div>`:""}
    <div id="form"></div>
    <section class="sec supbox"><h2>Enviar para firma</h2><div class="body">
     <label class="f">Supervisor que debe firmar</label><select class="full" id="supSel"><option>Cargando…</option></select>
@@ -358,7 +366,9 @@ function viewForm(L){
     ${L?"":`<button class="big bo" id="clr">🗑 Borrar borrador</button>`}</div></section>`;
   const f=$("#form");const pad=buildForm(f,draft,true);
   loadSupervisors($("#supSel"),L?L.supervisorUid:draft._sup);
-  if(!L){const sv=()=>{const d=collectForm(f);d._sup=$("#supSel").value;try{localStorage.setItem(DRAFT,JSON.stringify(d))}catch(e){}};f.addEventListener("input",sv);f.addEventListener("change",sv);$("#supSel").onchange=sv;
+  if(prev)$("#seguir").onclick=()=>viewForm(null,true);
+  let enviada=false;
+  if(!L){const sv=()=>{if(enviada)return;const d=collectForm(f);d._sup=$("#supSel").value;try{localStorage.setItem(DRAFT,JSON.stringify(d))}catch(e){}};f.addEventListener("input",sv);f.addEventListener("change",sv);$("#supSel").onchange=sv;
     $("#clr").onclick=()=>confirmar("¿Borrar el borrador?","Se pierde lo que lleva llenado.","Borrar",()=>{localStorage.removeItem(DRAFT);viewForm(null)})}
   $("#send").onclick=async()=>{
     const d=collectForm(f),sup=$("#supSel"),miss=[];
@@ -376,7 +386,7 @@ function viewForm(L){
         const ref=L?doc(db,"listas",L.id):doc(collection(db,"listas"));const id=ref.id;
         if(!L)rec.creado=serverTimestamp();
         await escribir(L?updateDoc(ref,rec):setDoc(ref,rec),"enviar la lista");
-        if(!L)localStorage.removeItem(DRAFT);
+        if(!L){enviada=true;localStorage.removeItem(DRAFT)}
         const conPush=sup.options[sup.selectedIndex].dataset.push==="1";
         location.hash="#/lista/"+id;
         if(conPush)toast(navigator.onLine?"Enviada ✅ Al supervisor le llegó la notificación":"Guardada sin señal: se enviará al recuperar conexión");
