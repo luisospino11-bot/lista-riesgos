@@ -72,6 +72,7 @@ export function buildFormPermiso(el,d,editable,sigPad){
     <div class="elcf"><label><b>Distancia Anclaje – Obstáculo:</b> <span>${inp("d_anc","","number")} (m).</span></label><p>En caso de que no haya obstáculo se considera el nivel del suelo.</p></div>
     <div class="elcf"><label><b>Espacio Libre de Caída:</b> <span><input type="text" data-k="elc" value="${esc(d.alt_trab&&elc(d)!=null?m2(elc(d)):"")}" readonly tabindex="-1"> (m).</span></label><p>Es la distancia vertical requerida para que en caso de una caída se evite el contacto con el obstáculo más cercano.</p></div>
    </div>
+   <div id="elcR"></div>
   </div></section>
   <section class="sec"><h2>5. Emergencias, energías y tareas simultáneas</h2><div class="body">
    ${simple("e1",1,EMERG[0])}
@@ -97,6 +98,7 @@ export function buildFormPermiso(el,d,editable,sigPad){
   const recolor=s=>{if(s.dataset.ok)s.className=cls(s.value,s.dataset.ok)};
   const calc=()=>{const g=k=>el.querySelector(`[data-k="${k}"]`).value;const dd={alt_trab:g("alt_trab"),d_anc:g("d_anc")};const e=elc(dd),mg=margen(dd);
     if(editable)el.querySelector('[data-k="elc"]').value=e==null?"":m2(e);const tx=el.querySelector("#elcTxt");if(tx)tx.textContent=e==null?"":m2(e)+" m";
+    el.querySelector("#elcR").innerHTML=mg==null?"":`<div class="elcres ${mg>=0?"ok":"no"}">${m2(num(dd.d_anc))} − ${m2(e)} = <b>${m2(mg)} m</b> · ${mg>=0?"SI: su sistema es seguro":"NO: rediseñe el sistema de detención de caídas"}</div>`;
     if(editable&&mg!=null){const s=el.querySelector('[data-k="q23"]');if(s.value!=="NA"){s.value=mg>=0?"SI":"NO";recolor(s)}}};
   const names=()=>{[2,3,4].forEach(t=>{const v=(el.querySelector(`[data-k="ej${t}"]`).value||"").trim();$$(`[data-nm="ej${t}"]`,el).forEach(x=>x.textContent=v||"(escriba el nombre en la sección 1)");
       if(t<4)$$(`[data-tl="${t}"]`,el).forEach(l=>{l.style.opacity=v?1:.45})});
@@ -169,6 +171,7 @@ export function makePDFPermiso(d,L){
      wrap(nota,7.8,cw).forEach(l=>{D.text(cx,yy,l,7.8);yy-=10});yy-=14};
    campo("Distancia Anclaje – Obstáculo:",d.d_anc?m2(num(d.d_anc)):"","En caso de que no haya obstáculo se considera el nivel del suelo.");
    campo("Espacio Libre de Caída:",e==null?"":m2(e),"Es la distancia vertical requerida para que en caso de una caída se evite el contacto con el obstáculo más cercano.");
+   if(mg!=null){wrap(`${m2(num(d.d_anc))} - ${m2(e)} = ${m2(mg)} m: ${mg>=0?"SI, su sistema es seguro":"NO, rediseñe el sistema de detención de caídas"}`,8,cw,true).forEach(l=>{D.text(cx,yy,l,8,"/F2",mg>=0?GREEN:RED);yy-=10})}
    D.y=top-bh-6}
   D.section("5. CONTROL DE EMERGENCIAS, FUENTES DE ENERGÍA Y TAREAS SIMULTÁNEAS");
   D.table([{t:"N°",w:4},{t:"PREGUNTA",w:84},{t:"SI/NO/NA",w:12}],EMERG.map((q,i)=>{let x=q;if(i===1)x+=`  Nombre: ${d.e2_nom||"—"} · Cédula: ${d.e2_ced||"—"}`;
