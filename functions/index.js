@@ -48,7 +48,7 @@ async function uidsConRol(roles) {
 
 exports.listaNueva = onDocumentCreated("listas/{id}", async (e) => {
   const d = e.data.data();
-  const nombre = d.tipo === "arnes" ? "🦺 Inspección de alturas para firmar" : "📋 Lista para firmar";
+  const nombre = d.tipo === "arnes" ? "🦺 Inspección de alturas para firmar" : d.tipo === "permiso" ? "🧗 Permiso de trabajo en altura para autorizar" : "📋 Lista para firmar";
   await avisar([d.supervisorUid], nombre + (d.tipo === "arnes" && d.apto === false ? " · ⛔ NO APTO" : ""), `${d.tecnicoNombre} – ${d.equipo || ""}`, "/lista/" + e.params.id);
 });
 
@@ -57,8 +57,10 @@ exports.listaCambio = onDocumentUpdated("listas/{id}", async (e) => {
   const b = e.data.after.data();
   if (a.estado === b.estado) return;
   const ruta = "/lista/" + e.params.id;
-  if (b.estado === "firmada") {
-    await avisar([b.tecnicoUid], "✅ Su lista fue firmada", `${b.vbNombre || b.supervisorNombre} firmó – ${b.equipo || ""}`, ruta);
+  if (b.estado === "cerrada") {
+    await avisar([b.supervisorUid], "🏁 Área entregada · permiso cerrado", `${b.tecnicoNombre} – ${b.tarea || b.equipo || ""}`, ruta);
+  } else if (b.estado === "firmada") {
+    await avisar([b.tecnicoUid], b.tipo === "permiso" ? "✅ Permiso autorizado: puede iniciar" : "✅ Su lista fue firmada", `${b.vbNombre || b.supervisorNombre} firmó – ${b.equipo || ""}`, ruta);
     await avisar(await uidsConRol(["soma"]), "📄 Lista firmada", `${b.tecnicoNombre} – ${b.equipo || ""}`, ruta);
   } else if (b.estado === "devuelta") {
     await avisar([b.tecnicoUid], "↩️ Lista devuelta para corregir", b.obsSupervisor || "", ruta);

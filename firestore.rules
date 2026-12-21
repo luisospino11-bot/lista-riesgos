@@ -42,7 +42,11 @@ service cloud.firestore {
         (resource.data.supervisorUid == request.auth.uid && resource.data.estado == 'pendiente'
           && request.resource.data.estado in ['firmada', 'devuelta']
           && request.resource.data.diff(resource.data).affectedKeys()
-               .hasOnly(['estado', 'vbNombre', 'obsSupervisor', 'firmaSupervisor', 'firmaSupervisorTs', 'actualizado']))
+               .hasOnly(['estado', 'vbNombre', 'vbCedula', 'obsSupervisor', 'firmaSupervisor', 'firmaSupervisorTs', 'actualizado']))
+        || (resource.data.tecnicoUid == request.auth.uid && resource.data.estado == 'firmada'
+          && request.resource.data.estado == 'cerrada'
+          && request.resource.data.diff(resource.data).affectedKeys()
+               .hasOnly(['estado', 'cierre', 'firmaCierre', 'cierreTs', 'actualizado']))
         || (resource.data.tecnicoUid == request.auth.uid && resource.data.estado == 'devuelta'
           && request.resource.data.estado == 'pendiente'
           && request.resource.data.tecnicoUid == request.auth.uid));

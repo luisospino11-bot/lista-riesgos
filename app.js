@@ -4,16 +4,17 @@ import {initializeFirestore,getFirestore,persistentLocalCache,persistentMultiple
 import {getMessaging,getToken,onMessage,isSupported} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-messaging.js";
 import {PRE,EPP,ALTO,HERR,HZ,ICONS} from "./data.js";
 import {makePDF} from "./pdf.js";
+import {PERMISO_INFO,buildFormPermiso,validarPermiso,bloqueos,resumenPermiso,makePDFPermiso} from "./permiso.js";
 import {ARNES_INFO,buildFormArnes,validarArnes,resumenArnes,evaluar,makePDFArnes} from "./arnes.js";
 const TIPOS={art:"Análisis de riesgos · FORM-SST-321",arnes:"Inspección equipos de alturas · FORM-GR-23"};
-const DRAFT_ARNES="art_borrador_arnes_v1";
+const DRAFT_ARNES="art_borrador_arnes_v1",DRAFT_PERMISO="art_borrador_permiso_v1";
 
 /* ---------- Configuración ---------- */
 const firebaseConfig={apiKey:"AIzaSyA1qbqvWIS_rbE6zoFEI--2NEnhWhSC_dI",authDomain:"lista-riesgos.firebaseapp.com",projectId:"lista-riesgos",storageBucket:"lista-riesgos.firebasestorage.app",messagingSenderId:"690271905864",appId:"1:690271905864:web:2f3ab27390cf2583a8507d"};
 const VAPID="BLpiQ33yLp0A7Pw3a7FPpgcm6r8rLFQszlePRXlz-HL0JQ9rkHB4MfQtFAltmRn2HuOMWDwZyvYDoRmF-Ae0uBY";
 const DOMAIN="global.komatsu";
 const ROLES={pendiente:"Sin aprobar",tecnico:"Técnico",supervisor:"Supervisor",soma:"SOMA",admin:"Administrador"};
-const ESTADOS={pendiente:["Por firmar","warn"],firmada:["Firmada","ok"],devuelta:["Devuelta","bad"]};
+const ESTADOS={pendiente:["Por firmar","warn"],firmada:["Firmada","ok"],devuelta:["Devuelta","bad"],cerrada:["Cerrado","ok"]};
 const DRAFT="art_borrador_v1",DRAFT_PREV="art_borrador_prev_v1";
 
 const fbApp=initializeApp(firebaseConfig);
@@ -209,6 +210,7 @@ function route(){
   if(h.startsWith("#/cuenta"))return viewCuenta();
   if(h.startsWith("#/nueva/art"))return viewForm(null);
   if(h.startsWith("#/nueva/arnes"))return viewFormArnes(null);
+  if(h.startsWith("#/nueva/permiso"))return viewFormPermiso(null);
   if(h.startsWith("#/nueva"))return viewNueva();
   if(h.startsWith("#/firmar")&&isSup())return viewList("firmar");
   if(h.startsWith("#/todas")&&canSeeAll())return viewList("todas");
@@ -269,7 +271,7 @@ function renderPushBanner(){const b=$("#pushB");if(!b)return;b.innerHTML=pushBan
   const t=$("#testP");if(t)t.onclick=()=>toast("Notificaciones activas en este celular ✅")}
 
 /* ---------- Listas ---------- */
-function card(L){const [et,cl]=ESTADOS[L.estado]||[L.estado,""];const tp=L.tipo==="arnes"?"🦺 Alturas · FORM-GR-23":"📋 Riesgos · FORM-SST-321";
+function card(L){const [et,cl]=ESTADOS[L.estado]||[L.estado,""];const tp=L.tipo==="arnes"?"🦺 Equipos alturas · FORM-GR-23":L.tipo==="permiso"?"🧗 Permiso alturas · FORM-SST-078":"📋 Riesgos · FORM-SST-321";
   return`<a class="item" href="#/lista/${L.id}"><div class="top"><b>${esc(L.equipo||"(sin equipo)")}</b><span class="badge ${cl}">${et}</span></div>
   <div class="s" style="font-weight:700;color:#1a3c8f">${tp}${L.tipo==="arnes"&&L.apto===false?' · <span style="color:#d93025">⛔ NO APTO</span>':""}</div><div class="s">${fFecha(L.fecha)} · Grupo ${esc(L.grupo||"—")}</div><div class="s">👷 ${esc(L.tecnicoNombre)} → ✍️ ${esc(L.supervisorNombre||"")}</div>
   <div class="s">${esc((L.tarea||"").slice(0,90))}</div>${L._pend?`<div class="s" style="color:#b54708;font-weight:700">⏳ Guardada en el celular · se enviará al tener señal</div>`:""}</a>`}
@@ -280,7 +282,7 @@ function viewList(kind){
   else if(kind==="firmar")q=query(collection(db,"listas"),where("supervisorUid","==",user.uid));
   else q=query(collection(db,"listas"),orderBy("creado","desc"),limit(400));
   main.innerHTML=`<div id="pushB">${pushBannerHTML()}</div><h2 class="ttl">${T}</h2>
-   ${kind==="todas"?`<div class="filters"><input type="text" id="fT" placeholder="Buscar técnico, equipo, fecha…"><select id="fE" class="ans"><option value="">Todas</option><option value="firmada">Firmadas</option><option value="pendiente">Por firmar</option><option value="devuelta">Devueltas</option></select></div>`:""}
+   ${kind==="todas"?`<div class="filters"><input type="text" id="fT" placeholder="Buscar técnico, equipo, fecha…"><select id="fE" class="ans"><option value="">Todas</option><option value="firmada">Firmadas</option><option value="pendiente">Por firmar</option><option value="devuelta">Devueltas</option><option value="cerrada">Cerrados</option></select></div>`:""}
    <div id="items"><div class="spin">Cargando…</div></div>`;
   renderPushBanner();
   let rows=[];
@@ -368,7 +370,7 @@ async function loadSupervisors(selEl,current){
   }catch(e){selEl.innerHTML=`<option value="">No se pudo cargar (${esc(errMsg(e))})</option>`}
 }
 
-function flat(L){return{...(L.data||{}),tecnico:L.tecnicoNombre,supervisor:L.supervisorNombre,vb:L.vbNombre,sup_obs:L.obsSupervisor,sig1:L.firmaTecnico,sig1_ts:L.firmaTecnicoTs,sig2:L.firmaSupervisor,sig2_ts:L.firmaSupervisorTs}}
+function flat(L){return{...(L.data||{}),sigT:L.firmaTecnico,vbCed:L.vbCedula,tecnico:L.tecnicoNombre,supervisor:L.supervisorNombre,vb:L.vbNombre,sup_obs:L.obsSupervisor,sig1:L.firmaTecnico,sig1_ts:L.firmaTecnicoTs,sig2:L.firmaSupervisor,sig2_ts:L.firmaSupervisorTs}}
 
 function viewForm(L,seguir){
   let draft={},prev=null;
@@ -434,7 +436,7 @@ function viewNueva(){
   main.innerHTML=`<h2 class="ttl">¿Qué formato va a llenar?</h2>
    <a class="item" href="#/nueva/art"><div class="top"><b>📋 Análisis de riesgos</b><span class="badge ok">FORM-SST-321</span></div><div class="s">Lista de chequeo para análisis de riesgos y toma de controles · 36 peligros</div></a>
    <a class="item" href="#/nueva/arnes"><div class="top"><b>🦺 Inspección de equipos de alturas</b><span class="badge ok">FORM-GR-23</span></div><div class="s">Arnés, eslinga, conectores y puntos de anclaje · inspección preoperacional</div></a>
-   <div class="item" style="opacity:.55"><div class="top"><b>🧗 Permiso de trabajo en alturas</b><span class="badge warn">Próximamente</span></div><div class="s">Se agrega cuando llegue el formato</div></div>`;
+   <a class="item" href="#/nueva/permiso"><div class="top"><b>🧗 Permiso de trabajo en altura</b><span class="badge ok">FORM-SST-078</span></div><div class="s">Competencias, condiciones físicas, espacio libre de caída, EPP, firmas y autorización del coordinador TA</div></a>`;
 }
 function viewFormArnes(L){
   let draft={};
@@ -478,6 +480,66 @@ function viewFormArnes(L){
   };
 }
 
+function viewFormPermiso(L){
+  let draft={};
+  if(L)draft=flat(L);else{try{draft=JSON.parse(localStorage.getItem(DRAFT_PERMISO)||"{}")}catch(e){}if(!draft.f_ini)draft.f_ini=today();if(!draft.f_fin)draft.f_fin=today();if(!draft.grupo)draft.grupo=profile.grupo||""}
+  draft.tecnico=profile.nombre;
+  main.innerHTML=`<h2 class="ttl">${L?"Corregir y reenviar":"🧗 Permiso de trabajo en altura"}</h2><p class="muted" style="margin:-6px 2px 10px">${PERMISO_INFO.codigo} · Versión ${PERMISO_INFO.version} · Diligéncielo antes de iniciar la tarea y en el sitio.</p>
+   ${L&&L.obsSupervisor?`<div class="banner alert"><b>↩️ Observación del coordinador:</b><br>${esc(L.obsSupervisor)}</div>`:""}
+   <div id="form"></div>
+   <section class="sec supbox"><h2>Enviar para autorización</h2><div class="body">
+    <label class="f">Persona que autoriza (Coordinador TA)</label><select class="full" id="supSel"><option>Cargando…</option></select>
+    <button class="big b1" id="send">📨 Enviar para autorización</button>
+    ${L?"":`<button class="big bo" id="clr">🗑 Borrar borrador</button>`}</div></section>`;
+  const f=$("#form");const pads=buildFormPermiso(f,draft,true,sigPad);
+  loadSupervisors($("#supSel"),L?L.supervisorUid:draft._sup);
+  let enviada=false;
+  if(!L){const sv=()=>{if(enviada)return;const d=collectForm(f);d._sup=$("#supSel").value;try{localStorage.setItem(DRAFT_PERMISO,JSON.stringify(d))}catch(e){}};f.addEventListener("input",sv);f.addEventListener("change",sv);$("#supSel").onchange=sv;
+    $("#clr").onclick=()=>confirmar("¿Borrar el borrador?","Se pierde lo que lleva llenado.","Borrar",()=>{localStorage.removeItem(DRAFT_PERMISO);viewFormPermiso(null)})}
+  $("#send").onclick=async()=>{
+    const d=collectForm(f),sup=$("#supSel"),miss=validarPermiso(d,pads);
+    if(!sup.value)miss.push("Persona que autoriza (Coordinador TA)");
+    if(miss.length){aviso("Falta completar",`<p>No se aceptan espacios vacíos:</p><ul style="padding-left:18px;margin:6px 0">${miss.slice(0,14).map(m=>`<li>${esc(m)}</li>`).join("")}${miss.length>14?`<li>… y ${miss.length-14} más</li>`:""}</ul>`);return}
+    const b=bloqueos(d);
+    if(b.length){aviso("🛑 PARE · No puede iniciar la tarea",`Para iniciar, todo lo que aplique debe ser SI y las condiciones físicas deben ser NO. Corrija esto o consulte con el coordinador de trabajo en altura:<ul style="padding-left:18px;margin:6px 0">${b.map(x=>`<li>${esc(x)}</li>`).join("")}</ul>`);return}
+    $("#send").disabled=true;
+    [2,3,4].forEach(t=>{if((d["ej"+t]||"").trim()&&pads["sigE"+t].used)d["sigE"+t]=pads["sigE"+t].jpeg()});
+    if((d.ayud||"").trim()&&pads.sigAy.used)d.sigAy=pads.sigAy.jpeg();
+    const r=resumenPermiso(d);
+    const rec={tipo:"permiso",estado:"pendiente",tecnicoUid:user.uid,tecnicoNombre:profile.nombre,tecnicoEmail:user.email,supervisorUid:sup.value,supervisorNombre:sup.options[sup.selectedIndex].text.replace(" (admin)","").replace(/^[🔔🔕]\s*/u,""),
+      grupo:d.grupo,equipo:r.equipo,fecha:r.fecha,tarea:r.tarea,data:d,firmaTecnico:pads.sigT.jpeg(),firmaTecnicoTs:now(),actualizado:serverTimestamp()};
+    try{
+      const ref=L?doc(db,"listas",L.id):doc(collection(db,"listas"));const id=ref.id;
+      if(!L)rec.creado=serverTimestamp();
+      await escribir(L?updateDoc(ref,rec):setDoc(ref,rec),"enviar el permiso");
+      if(!L){enviada=true;localStorage.removeItem(DRAFT_PERMISO)}
+      const conPush=sup.options[sup.selectedIndex].dataset.push==="1";
+      location.hash="#/lista/"+id;
+      if(conPush)toast(navigator.onLine?"Enviado ✅ Al coordinador le llegó la notificación":"Guardado sin señal: se enviará al recuperar conexión");
+      else setTimeout(()=>avisarWA(rec.supervisorNombre,id,r.equipo),400);
+    }catch(e){$("#send").disabled=false;aviso("No se pudo enviar",esc(errMsg(e)))}
+  };
+}
+function cierrePermiso(L){
+  openSheet(`<h3>🏁 Cierre y entrega del área</h3><p>${esc(L.equipo)} · ${esc(L.tarea||"")}</p>
+   <label class="f">Suspensión temporal (si aplica) · Razón</label><input type="text" id="cS" placeholder="Dejar vacío si no hubo">
+   <div class="row2"><div><label class="f">Fecha suspensión</label><input type="date" id="cSf"></div><div><label class="f">Hora</label><input type="time" id="cSh"></div></div>
+   <div class="row2"><div><label class="f">Reinicio · fecha</label><input type="date" id="cRf"></div><div><label class="f">Hora</label><input type="time" id="cRh"></div></div>
+   <label class="f">Extensión de vigencia (si aplica) · Razón</label><input type="text" id="cE" placeholder="Dejar vacío si no hubo">
+   <label class="f">Hora solicitada</label><input type="time" id="cEh">
+   <label class="f">Nombre de quien recibe el área</label><input type="text" id="cRec">
+   <label class="f">Observaciones</label><textarea id="cO"></textarea>
+   <label class="f">Firma del ejecutor que entrega</label><canvas class="sig" id="cSig" style="height:130px"></canvas><button type="button" class="mini" id="cSigC">Borrar firma</button>
+   <button class="big b2" id="cGo">🏁 Cerrar y entregar</button><button class="big bo" id="cNo">Cancelar</button>`);
+  const pad=sigPad($("#cSig"),$("#cSigC"));$("#cNo").onclick=closeSheet;
+  $("#cGo").onclick=async()=>{const v=id=>$("#"+id).value.trim();
+    if(!v("cRec")){toast("Escriba quién recibe el área");return}if(!pad.used){toast("Falta la firma de entrega");return}
+    const cierre={susp_razon:v("cS"),susp_fecha:v("cSf"),susp_hora:v("cSh"),rein_fecha:v("cRf"),rein_hora:v("cRh"),ext_razon:v("cE"),ext_hora:v("cEh"),recibe:v("cRec"),obs:v("cO")};
+    $("#cGo").disabled=true;
+    try{await escribir(updateDoc(doc(db,"listas",L.id),{estado:"cerrada",cierre,firmaCierre:pad.jpeg(),cierreTs:now(),actualizado:serverTimestamp()}),"cerrar el permiso");closeSheet();toast("Permiso cerrado ✅ Área entregada");viewDetail(L.id)}
+    catch(e){$("#cGo").disabled=false;aviso("No se pudo cerrar",esc(errMsg(e)))}};
+}
+
 /* ---------- Detalle ---------- */
 async function viewDetail(id){
   main.innerHTML=`<div class="spin">Cargando…</div>`;
@@ -490,30 +552,36 @@ async function viewDetail(id){
    <span>Enviada</span><b>${esc(L.firmaTecnicoTs||"")}</b>${L.firmaSupervisorTs?`<span>Firmada</span><b>${esc(L.firmaSupervisorTs)}</b>`:""}</div>
    ${L.obsSupervisor?`<div class="banner ${L.estado==="devuelta"?"alert":"okb"}" style="margin:10px 0 0"><b>Observación del supervisor:</b><br>${esc(L.obsSupervisor)}</div>`:""}
    ${canFix?`<button class="big b1" id="fix">✏️ Corregir y reenviar</button>`:""}
+   ${L.tipo==="permiso"&&L.estado==="firmada"&&L.tecnicoUid===user.uid?`<button class="big b1" id="cierre">🏁 Cierre y entrega del área</button>`:""}
+   ${L.estado==="cerrada"&&L.cierreTs?`<div class="banner okb" style="margin:10px 0 0"><b>🏁 Área entregada</b> el ${esc(L.cierreTs)} a ${esc((L.cierre||{}).recibe||"")}</div>`:""}
    ${L.estado==="pendiente"&&L.tecnicoUid===user.uid?`<button class="big bo" id="waS">🟢 Recordarle al supervisor por WhatsApp</button>`:""}
    <button class="big b2" id="pdfS">📲 Compartir PDF</button><button class="big bo" id="pdfD">💾 Descargar PDF</button></div>
    ${canSign?`<section class="sec supbox"><h2>✍️ Visto bueno del supervisor</h2><div class="body">
     <p class="muted" style="margin-top:0">Revise la lista (abajo) y firme.</p>
-    <label class="f">V.B. Supervisor (nombre)</label><input type="text" id="vbN" value="${esc(profile.nombre)}">
+    <label class="f">${L.tipo==="permiso"?"Persona que autoriza (Coordinador TA)":"V.B. Supervisor (nombre)"}</label><input type="text" id="vbN" value="${esc(profile.nombre)}">
+    ${L.tipo==="permiso"?`<label class="f">Cédula</label><input type="text" id="vbC" inputmode="numeric"><p class="muted">Antes de autorizar, valide en sitio los controles del permiso.</p>`:""}
     <label class="f">Observaciones</label><textarea id="vbO" placeholder="Opcional al firmar · obligatoria si la devuelve"></textarea>
     <label class="f">Firma del supervisor</label><canvas class="sig" id="sigS"></canvas><button type="button" class="mini" id="sigSc">Borrar firma</button>
     <button class="big b2" id="sign">✅ Firmar</button><button class="big b4" id="back">↩️ Devolver para corregir</button></div></section>`:""}
    ${L.firmaSupervisor?`<section class="sec"><h2>V.B. Supervisor</h2><div class="body"><b>${esc(L.vbNombre||L.supervisorNombre)}</b><img class="sigimg" src="${L.firmaSupervisor}" alt="Firma supervisor" style="margin-top:8px"><div class="ts">✔ Firmado electrónicamente el ${esc(L.firmaSupervisorTs)}</div></div></section>`:""}
    <div id="form"></div>`;
-  if(L.tipo==="arnes")buildFormArnes($("#form"),flat(L),false);else buildForm($("#form"),flat(L),false);
+  if(L.tipo==="arnes")buildFormArnes($("#form"),flat(L),false);else if(L.tipo==="permiso")buildFormPermiso($("#form"),flat(L),false);else buildForm($("#form"),flat(L),false);
+  if($("#cierre"))$("#cierre").onclick=()=>cierrePermiso(L);
   const pdfName=()=>("ART_"+(L.equipo||"equipo")+"_"+(L.fecha||"")+(L.estado==="firmada"?"_firmado":"")).replace(/[^\w\-]+/g,"_")+".pdf";
-  const mk=()=>new File([L.tipo==="arnes"?makePDFArnes(flat(L)):makePDF(flat(L))],pdfName(),{type:"application/pdf"});
+  const mk=()=>new File([L.tipo==="arnes"?makePDFArnes(flat(L)):L.tipo==="permiso"?makePDFPermiso(flat(L),L):makePDF(flat(L))],pdfName(),{type:"application/pdf"});
   $("#pdfD").onclick=()=>{try{const f=mk(),a=document.createElement("a");a.href=URL.createObjectURL(f);a.download=f.name;document.body.appendChild(a);a.click();a.remove();toast("PDF descargado")}catch(e){aviso("No se pudo crear el PDF",esc(e.message))}};
   $("#pdfS").onclick=async()=>{let f;try{f=mk()}catch(e){aviso("No se pudo crear el PDF",esc(e.message));return}
     const txt=`Análisis de riesgos ${L.estado==="firmada"?"firmado":""} – Equipo: ${L.equipo} – Fecha: ${fFecha(L.fecha)} – Técnico: ${L.tecnicoNombre}`;
     try{if(navigator.canShare&&navigator.canShare({files:[f]})){await navigator.share({files:[f],title:f.name,text:txt});return}}catch(e){if(e.name==="AbortError")return}
     $("#pdfD").click()};
-  if(canFix)$("#fix").onclick=()=>L.tipo==="arnes"?viewFormArnes(L):viewForm(L);
+  if(canFix)$("#fix").onclick=()=>L.tipo==="arnes"?viewFormArnes(L):L.tipo==="permiso"?viewFormPermiso(L):viewForm(L);
   if($("#waS"))$("#waS").onclick=()=>avisarWA(L.supervisorNombre,id,L.equipo);
   if(canSign){
     const pad=sigPad($("#sigS"),$("#sigSc"));
-    $("#sign").onclick=async()=>{const n=$("#vbN").value.trim();if(!n){aviso("Falta su nombre","Escriba su nombre en V.B. Supervisor.");return}if(!pad.used){aviso("Falta su firma","Firme en el recuadro.");return}
-      $("#sign").disabled=true;try{await escribir(updateDoc(doc(db,"listas",id),{estado:"firmada",vbNombre:n,obsSupervisor:$("#vbO").value.trim(),firmaSupervisor:pad.jpeg(),firmaSupervisorTs:now(),actualizado:serverTimestamp()}),"firmar");
+    $("#sign").onclick=async()=>{const n=$("#vbN").value.trim();if(!n){aviso("Falta su nombre","Escriba su nombre.");return}if(!pad.used){aviso("Falta su firma","Firme en el recuadro.");return}
+      const ced=$("#vbC")?$("#vbC").value.trim():"";if($("#vbC")&&!ced){aviso("Falta su cédula","El permiso exige la cédula de la persona que autoriza.");return}
+      const upd={estado:"firmada",vbNombre:n,obsSupervisor:$("#vbO").value.trim(),firmaSupervisor:pad.jpeg(),firmaSupervisorTs:now(),actualizado:serverTimestamp()};if(ced)upd.vbCedula=ced;
+      $("#sign").disabled=true;try{await escribir(updateDoc(doc(db,"listas",id),upd),"firmar");
         toast(navigator.onLine?"Firmada ✅ El técnico recibirá la notificación":"Firmada sin señal: se enviará al volver la conexión");viewDetail(id)}catch(e){$("#sign").disabled=false;aviso("No se pudo firmar",esc(errMsg(e)))}};
     $("#back").onclick=()=>{const o=$("#vbO").value.trim();if(!o){aviso("Escriba la observación","Explique en «Observaciones» qué debe corregir el técnico.");$("#vbO").focus();return}
       confirmar("¿Devolver la lista?","El técnico recibirá la notificación para corregirla.","Devolver",async()=>{try{await escribir(updateDoc(doc(db,"listas",id),{estado:"devuelta",obsSupervisor:o,actualizado:serverTimestamp()}),"devolver");toast(navigator.onLine?"Devuelta al técnico":"Devuelta sin señal: se enviará al volver la conexión");viewDetail(id)}catch(e){aviso("No se pudo devolver",esc(errMsg(e)))}})};
