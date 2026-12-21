@@ -25,8 +25,8 @@ jobs:
           GOOGLE_APPLICATION_CREDENTIALS: ${{ runner.temp }}/sa.json
         run: |
           gcloud auth activate-service-account --key-file="$RUNNER_TEMP/sa.json" -q
-          gcloud logging read 'resource.type="cloud_run_revision" AND (resource.labels.service_name="listanueva" OR resource.labels.service_name="listacambio") AND severity>=DEFAULT' \
-            --project lista-riesgos --freshness=1d --limit 40 --format='table(timestamp,resource.labels.service_name,severity,textPayload,jsonPayload.message)' || true
+          gcloud logging read 'resource.type="cloud_run_revision" AND (resource.labels.service_name="listanueva" OR resource.labels.service_name="listacambio") AND textPayload:"avisar" OR textPayload:"enviadas"' \
+            --project lista-riesgos --freshness=7d --limit 40 --format='table(timestamp,resource.labels.service_name,severity,textPayload,jsonPayload.message)' || true
           echo "--- Eventarc / errores ---"
           gcloud logging read 'severity>=ERROR' --project lista-riesgos --freshness=1d --limit 15 --format='table(timestamp,resource.type,textPayload,jsonPayload.message,protoPayload.status.message)' || true
       - if: always()
