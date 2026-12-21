@@ -55,7 +55,12 @@ const canSeeAll=()=>profile&&(profile.rol==="soma"||profile.rol==="admin");
 const isSup=()=>profile&&(profile.rol==="supervisor"||profile.rol==="admin");
 function stopView(){if(unsubView){unsubView();unsubView=null}}
 
-if("serviceWorker" in navigator){navigator.serviceWorker.register("./firebase-messaging-sw.js").then(r=>{swReg=r}).catch(()=>{})}
+if("serviceWorker" in navigator){
+  navigator.serviceWorker.register("./firebase-messaging-sw.js",{updateViaCache:"none"}).then(r=>{swReg=r;r.update().catch(()=>{})}).catch(()=>{});
+  // cuando llega una versión nueva de la app, recargar una sola vez
+  let recargo=false;navigator.serviceWorker.addEventListener("controllerchange",()=>{if(recargo||!sessionStorage.getItem("art_swok")){sessionStorage.setItem("art_swok","1");return}recargo=true;location.reload()});
+  sessionStorage.setItem("art_swok","1");
+}
 
 /* ---------- Autenticación ---------- */
 async function salir(){try{const t=localStorage.getItem("art_tok");if(t)await deleteDoc(doc(db,"tokens",t))}catch(e){}
