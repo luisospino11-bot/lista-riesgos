@@ -104,3 +104,4 @@ export function makePDF(d){const W=612,H=792,M=34,CW=W-2*M;const pages=[];let cs
   push(x+`trailer\n<< /Size ${objs.length+1} /Root 1 0 R >>\nstartxref\n${xo}\n%%EOF`);
   return new Blob(parts,{type:"application/pdf"});
 }
+export {tw,wrap,pdfStr,b64bytes,jpgSize};

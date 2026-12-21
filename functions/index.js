@@ -48,7 +48,8 @@ async function uidsConRol(roles) {
 
 exports.listaNueva = onDocumentCreated("listas/{id}", async (e) => {
   const d = e.data.data();
-  await avisar([d.supervisorUid], "📋 Lista para firmar", `${d.tecnicoNombre} – ${d.equipo || ""}`, "/lista/" + e.params.id);
+  const nombre = d.tipo === "arnes" ? "🦺 Inspección de alturas para firmar" : "📋 Lista para firmar";
+  await avisar([d.supervisorUid], nombre + (d.tipo === "arnes" && d.apto === false ? " · ⛔ NO APTO" : ""), `${d.tecnicoNombre} – ${d.equipo || ""}`, "/lista/" + e.params.id);
 });
 
 exports.listaCambio = onDocumentUpdated("listas/{id}", async (e) => {
