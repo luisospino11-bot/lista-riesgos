@@ -92,3 +92,9 @@ exports.usuarioEliminar = onDocumentUpdated("users/{uid}", async (e) => {
   await e.data.after.ref.delete();
   console.log("usuario eliminado", uid.slice(0, 5));
 });
+
+exports.pruebaNotificacion = onDocumentCreated("pruebas/{id}", async (e) => {
+  const d = e.data.data();
+  await avisar([d.uid], "🔔 Prueba de notificación", "Las notificaciones funcionan en este celular ✅", "/cuenta");
+  await e.data.ref.delete();
+});

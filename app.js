@@ -168,11 +168,13 @@ async function viewCuenta(){
    ${disp?(on?`<button class="big bo" id="bioOff">Desactivar huella</button>`:`<button class="big b1" id="bioOn">Activar huella</button>`):""}</div>
   <div class="card"><h3 style="margin:0 0 6px">🔑 Contraseña</h3><p class="muted">Le llega un enlace a su correo para crear una contraseña nueva.</p><button class="big bo" id="cPw">Cambiar contraseña</button></div>
   ${pushState!=="ok"?`<div id="pushB">${pushBannerHTML()}</div>`:""}
+  ${pushState==="ok"?`<div class="card"><h3 style="margin:0 0 6px">🔔 Probar notificaciones</h3><p class="muted">Le llega una notificación de prueba a este celular en unos segundos. Pruebe también con la app cerrada.</p><button class="big b2" id="tPush">Enviarme una prueba</button></div>`:""}
   <button class="big b4" id="cOut">Cerrar sesión</button>`;
   renderPushBanner();
   if($("#bioOn"))$("#bioOn").onclick=async()=>{try{await bioActivar();sessionStorage.setItem("art_unlock","1");toast("Huella activada ✅");viewCuenta()}catch(e){aviso("No se pudo activar",e.name==="NotAllowedError"?"Se canceló o no se reconoció la huella. Intente de nuevo.":esc(e.message))}};
   if($("#bioOff"))$("#bioOff").onclick=()=>{localStorage.removeItem("art_bio");toast("Huella desactivada");viewCuenta()};
   $("#cPw").onclick=()=>recuperar(user.email);
+  if($("#tPush"))$("#tPush").onclick=async()=>{try{await addDoc(collection(db,"pruebas"),{uid:user.uid,creado:serverTimestamp()});toast("Prueba enviada: debe llegar en unos segundos")}catch(e){aviso("No se pudo enviar la prueba",esc(errMsg(e)))}};
   $("#cOut").onclick=()=>confirmar("¿Cerrar sesión?","Dejará de recibir notificaciones en este celular hasta que vuelva a entrar.","Cerrar sesión",salir);
 }
 
@@ -213,30 +215,48 @@ function route(){
 async function initPush(){
   try{
     if(!("Notification" in window)||!("serviceWorker" in navigator)||!(await isSupported())){
-      const ios=/iphone|ipad/i.test(navigator.userAgent),pwa=matchMedia("(display-mode: standalone)").matches||navigator.standalone;
-      pushState=ios&&!pwa?"ios":"no";return}
+      pushState=esIOS()&&!esPWA()?"ios":(esIOS()?"iosviejo":"no");return}
     if(Notification.permission==="granted"){await registerToken();return}
     pushState=Notification.permission==="denied"?"bloqueado":"pedir";
-  }catch(e){pushState="error"}finally{renderPushBanner();if(pushState==="pedir"&&!window._pidio){window._pidio=1;askPush()}}
+  }catch(e){pushState="error";window._pushErr=e&&e.message}finally{renderPushBanner();
+    if(!window._pidio&&(pushState==="pedir"||pushState==="ios")){window._pidio=1;pushState==="ios"?iosSheet():askPush()}}
 }
+const esIOS=()=>/iphone|ipad|ipod/i.test(navigator.userAgent)||(navigator.platform==="MacIntel"&&navigator.maxTouchPoints>1);
+const esPWA=()=>matchMedia("(display-mode: standalone)").matches||navigator.standalone===true;
+function iosPasos(){return`<ol style="padding-left:20px;margin:8px 0;line-height:1.7;font-size:15px">
+  <li>Abra este enlace en <b>Safari</b> (no en Chrome ni dentro de WhatsApp).</li>
+  <li>Toque el botón <b>Compartir</b> <span style="font-size:18px">⬆️</span> (el cuadro con la flecha, abajo en el centro).</li>
+  <li>Baje y toque <b>«Agregar a inicio»</b> y luego <b>Agregar</b>.</li>
+  <li><b>Cierre Safari</b> y abra la app desde el <b>ícono nuevo</b> del escudo en su pantalla de inicio.</li>
+  <li>Entre y toque <b>Activar notificaciones → Permitir</b>.</li></ol>
+  <p class="muted" style="font-size:13px">Requiere iOS 16.4 o más reciente (Ajustes → General → Información → Versión de iOS).</p>`}
+function iosSheet(){openSheet(`<h3>📱 Notificaciones en iPhone</h3><p>En iPhone solo llegan si la app se instala en la pantalla de inicio. Son 5 pasos, una sola vez:</p>${iosPasos()}<button class="big b1" id="iOk">Entendido</button>`);$("#iOk").onclick=closeSheet}
 async function registerToken(){
   const reg=swReg||await navigator.serviceWorker.register("./firebase-messaging-sw.js");
   await navigator.serviceWorker.ready;
   const messaging=getMessaging(fbApp);
-  const tok=await getToken(messaging,{vapidKey:VAPID,serviceWorkerRegistration:reg});
+  let tok;
+  try{tok=await getToken(messaging,{vapidKey:VAPID,serviceWorkerRegistration:reg})}
+  catch(e){await new Promise(r=>setTimeout(r,1500));tok=await getToken(messaging,{vapidKey:VAPID,serviceWorkerRegistration:reg})}
   if(tok){await setDoc(doc(db,"tokens",tok),{uid:user.uid,ua:navigator.userAgent.slice(0,160),actualizado:serverTimestamp()});localStorage.setItem("art_tok",tok);pushState="ok";
-    if(!profile.push)try{await updateDoc(doc(db,"users",user.uid),{push:true,pushTs:serverTimestamp()})}catch(e){}}
-  onMessage(messaging,p=>{const n=p.notification||{};toast(`${n.title||""} ${n.body||""}`.trim())});
+    const plat=esIOS()?"iPhone":/android/i.test(navigator.userAgent)?"Android":"Computador";
+    if(!profile.push||profile.pushPlat!==plat)try{await updateDoc(doc(db,"users",user.uid),{push:true,pushPlat:plat,pushTs:serverTimestamp()})}catch(e){}}
+  onMessage(messaging,p=>{const n=p.notification||{};toast(`${n.title||""} ${n.body||""}`.trim());
+    // iPhone exige mostrar una notificación por cada aviso, aunque la app esté abierta
+    try{reg.showNotification(n.title||"Análisis de Riesgos",{body:n.body||"",icon:"icon-192.png",tag:(p.data&&p.data.ruta)||"art",data:{ruta:(p.data&&p.data.ruta)||""}})}catch(e){}});
 }
 function askPush(){
   openSheet(`<h3>🔔 Active las notificaciones</h3><p>${isSup()?"<b>Como supervisor es indispensable:</b> así le avisa el celular apenas un técnico le envíe una lista para firmar.":"Así se entera al instante cuando le firmen o le devuelvan una lista."}</p>
    <button class="big b1" id="aP">Activar ahora</button><button class="big bo" id="nP">Más tarde</button>`);
   $("#nP").onclick=closeSheet;
-  $("#aP").onclick=async()=>{$("#aP").disabled=true;try{const r=await Notification.requestPermission();if(r==="granted"){await registerToken();toast("Notificaciones activadas ✅")}else pushState="bloqueado"}catch(e){}closeSheet();renderPushBanner()}}
+  $("#aP").onclick=async()=>{$("#aP").disabled=true;try{const r=await Notification.requestPermission();if(r==="granted"){await registerToken();closeSheet();toast("Notificaciones activadas ✅")}else{pushState="bloqueado";closeSheet()}}
+    catch(e){aviso("No se pudieron activar",`Detalle: ${esc(e&&e.message||e)}<br><br>Cierre la app por completo, ábrala de nuevo y vuelva a intentar.`)}renderPushBanner()}}
 function pushBannerHTML(){
   if(pushState==="pedir")return`<div class="banner ${isSup()?"alert":"push"}"><b>🔔 Active las notificaciones${isSup()?" · los técnicos esperan su firma":""}</b><br><span class="muted">Para enterarse cuando le lleguen listas para firmar o cuando le firmen las suyas.</span><button class="big b1" id="btnPush">Activar notificaciones</button></div>`;
   if(pushState==="bloqueado")return`<div class="banner alert"><b>🔕 Notificaciones bloqueadas</b><br><span class="muted">Actívelas en el candado de la barra de direcciones → Permisos → Notificaciones → Permitir, y recargue.</span></div>`;
-  if(pushState==="ios")return`<div class="banner alert"><b>📱 En iPhone</b><br><span class="muted">Para recibir notificaciones toque Compartir → «Agregar a inicio» y abra la app desde ese ícono.</span></div>`;
+  if(pushState==="ios")return`<div class="banner alert"><b>📱 iPhone: falta instalar la app para recibir notificaciones</b>${iosPasos()}</div>`;
+  if(pushState==="iosviejo")return`<div class="banner alert"><b>📱 Este iPhone no permite notificaciones de la app</b><br><span class="muted">Actualice a iOS 16.4 o más reciente (Ajustes → General → Actualización de software) y vuelva a abrir la app desde el ícono de inicio.</span></div>`;
+  if(pushState==="error")return`<div class="banner alert"><b>⚠️ No se pudieron activar las notificaciones</b><br><span class="muted">${esc(window._pushErr||"")} · Cierre la app y ábrala de nuevo.</span></div>`;
   return"";
 }
 function renderPushBanner(){const b=$("#pushB");if(!b)return;b.innerHTML=pushBannerHTML();const btn=$("#btnPush");if(btn)btn.onclick=async()=>{
@@ -451,7 +471,7 @@ function viewUsers(){
   main.innerHTML=`<h2 class="ttl">Usuarios</h2><p class="muted">Apruebe a cada trabajador escogiendo su rol. «Sin aprobar» no puede entrar.</p><div id="items"><div class="spin">Cargando…</div></div>`;
   unsubView=onSnapshot(collection(db,"users"),s=>{
     const us=s.docs.map(d=>({uid:d.id,...d.data()})).sort((a,b)=>(a.aprobado===b.aprobado?a.nombre.localeCompare(b.nombre):a.aprobado?1:-1));
-    $("#items").innerHTML=us.map(u=>`<div class="user" data-uid="${u.uid}"><b>${esc(u.nombre)}</b> ${u.push?`<span class="badge ok">🔔 Notificaciones</span>`:`<span class="badge bad">🔕 Sin notificaciones</span>`}${u.aprobado?"":` <span class="badge warn">Nuevo</span>`}<div class="muted">${esc(u.email)}</div>${u.eliminar?`<p class="err" style="text-align:left">Eliminando…</p>`:""}
+    $("#items").innerHTML=us.map(u=>`<div class="user" data-uid="${u.uid}"><b>${esc(u.nombre)}</b> ${u.push?`<span class="badge ok">🔔 ${esc(u.pushPlat||"Notificaciones")}</span>`:`<span class="badge bad">🔕 Sin notificaciones</span>`}${u.aprobado?"":` <span class="badge warn">Nuevo</span>`}<div class="muted">${esc(u.email)}</div>${u.eliminar?`<p class="err" style="text-align:left">Eliminando…</p>`:""}
      <div class="row2" style="margin-top:8px"><div><label class="f">Rol</label><select data-f="rol">${Object.entries(ROLES).map(([k,v])=>`<option value="${k}"${u.rol===k?" selected":""}>${v}</option>`).join("")}</select></div>
      <div><label class="f">Grupo</label><select data-f="grupo"><option value="">—</option>${["1","2","3"].map(g=>`<option${u.grupo===g?" selected":""}>${g}</option>`).join("")}</select></div></div>
      ${u.uid!==user.uid&&!u.eliminar?`<button class="mini" data-del="${u.uid}" data-n="${esc(u.nombre)}" style="color:var(--rojo);border-color:var(--rojo);margin-top:10px">🗑 Eliminar usuario</button>`:""}</div>`).join("");
