@@ -1,5 +1,7 @@
 /* FORM-SST-078 · Permiso de trabajo en altura */
 import {pdfDoc,wrap,tw,GREEN,RED,GRAY} from "./pdfkit.js";
+import {elcSVG} from "./elcdraw.js";
+import {ELC_JPG} from "./elcimg.js";
 
 export const PERMISO_INFO={codigo:"FORM-SST-078",version:"05",fecha:"Abril de 2022",titulo:"Permiso de trabajo en altura",corto:"Permiso de trabajo en altura"};
 const RIESGO="Este permiso aplica para toda tarea en la que exista el riesgo de caer a 2,0 m o más sobre un nivel inferior, durante trabajos rutinarios u ocasionales en altura. Para Cerrejón aplica desde 1,5 m.";
@@ -13,7 +15,7 @@ export const ENERG=["Mecánica","Eléctrica","Proceso","Hidráulica","Neumática
 export const EPPQ=["¿Se dispone de los EPCC y EPP necesarios para trabajar en altura debidamente inspeccionados antes del uso (libre de quemaduras, manchas de químicos, uniones rotas, desgaste abrasivo, costuras de hilo rotas, corrosión argollas, rasgaduras, absorbedor roto, cortes, guaya deshilachada, gancho sin cierre seguro)?","¿Usa casco con barbuquejo de tres puntos para realizar el trabajo en altura?","¿Identificó si necesita algún otro elemento de protección personal?"];
 export const EPPE=[["ar","Arnés"],["re","Retráctil"],["to","Tie Off"],["es","Eslinga"]];
 const ESLT=[["R","Restricción"],["Y","En Y"],["A","Absorbedor de choque"],["P","Posicionamiento"]];
-export const ABS=1.06,FS=0.9;
+export const ESL=1.80,ABS=1.06,FS=0.90;
 
 const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const $$=(s,r)=>[...r.querySelectorAll(s)];
@@ -21,11 +23,13 @@ const $$=(s,r)=>[...r.querySelectorAll(s)];
 function cls(v,ok){if(!v)return"ans";if(v==="NA")return"ans NA";return"ans "+(v===ok?"SI":"NO")}
 function sel(k,v,ok,na){return`<select class="${cls(v,ok)}" data-k="${k}" data-ok="${ok}"><option value="">—</option>${["SI","NO"].concat(na?["NA"]:[]).map(o=>`<option${o===v?" selected":""}>${o}</option>`).join("")}</select>`}
 const num=v=>{const n=parseFloat(String(v||"").replace(",","."));return isNaN(n)?null:n};
-export function elc(d){const l=num(d.l_esl),a=num(d.alt_trab);return l==null||a==null?null:+(l+ABS+a+FS).toFixed(2)}
+export function elc(d){const a=num(d.alt_trab);return a==null?null:+(ESL+ABS+a+FS).toFixed(2)}
+export function margen(d){const e=elc(d),a=num(d.d_anc);return e==null||a==null?null:+(a-e).toFixed(2)}
+const m2=v=>v==null?"—":v.toFixed(2).replace(".",",");
 export function activos(d){return[1,2,3].filter(t=>t===1||(d["ej"+t]||"").trim())}
 
 export function buildFormPermiso(el,d,editable,sigPad){
-  const tn=t=>t===1?(d.ej1||d.tecnico||"Trabajador 1"):(d["ej"+t]||`Trabajador ${t}`);
+  const tn=t=>`Trabaj ${t}`;
   const porTrab=(rows,start,ok)=>rows.map((q,i)=>{const n=start+i;return`<div class="vrow"><div class="vt"><span class="n">${n}</span>${esc(q)}</div>
     <div class="vg">${[1,2,3].map(t=>`<label data-tl="${t}">${esc(tn(t))}${sel(`q${n}_${t}`,d[`q${n}_${t}`],ok,false)}</label>`).join("")}</div></div>`}).join("");
   const simple=(k,n,q,extra)=>`<div class="q" style="align-items:flex-start"><span class="n">${n}</span><span class="t">${esc(q)}${extra||""}</span>${sel(k,d[k],"SI",true)}</div>`;
@@ -62,10 +66,12 @@ export function buildFormPermiso(el,d,editable,sigPad){
      return simple("q"+n,n,q,x)}).join("")}
    <h3 class="sub">Cálculo espacio libre de caída</h3>
    <p class="muted" style="margin-top:0">Aplica sólo cuando utilice una eslinga con absorbedor de choque.</p>
-   <div class="row3"><div><label class="f">Longitud eslinga (m)</label>${inp("l_esl","1,8","number")}</div><div><label class="f">Altura trabajador (m)</label>${inp("alt_trab","1,7","number")}</div><div><label class="f">Distancia anclaje–obstáculo (m)</label>${inp("d_anc","","number")}</div></div>
-   <p class="muted">Absorbedor de choque ${String(ABS).replace(".",",")} m · Factor de seguridad ${String(FS).replace(".",",")} m. Si no hay obstáculo se considera el nivel del suelo.</p>
-   <div id="elcR"></div>
-   ${simple("q23",23,"¿La distancia anclaje – obstáculo es mayor o igual al espacio libre de caída? Si es SI, su sistema es seguro; de lo contrario, rediseñe el arreglo del sistema de detención de caídas.")}
+   ${simple("q23",23,"¿La Distancia Anclaje – Obstáculo es mayor o igual al Espacio Libre de Caída? Si la respuesta es SI, su sistema es seguro; de lo contrario, rediseñe el arreglo del sistema de detención de caídas (considere eslingas graduables con absorbedor, eslingas retráctiles, eslingas de posicionamiento o algún otro sistema de detención o restricción).")}
+   <div class="elcw">
+    <div class="elcd">${elcSVG({hueco:true,elc:d.alt_trab&&elc(d)!=null?m2(elc(d)):""})}<input class="altin" type="number" inputmode="decimal" step="0.01" data-k="alt_trab" value="${esc(d.alt_trab||"")}" placeholder="____" aria-label="Altura del trabajador en metros"></div>
+    <div class="elcf"><label><b>Distancia Anclaje – Obstáculo:</b> <span>${inp("d_anc","","number")} (m).</span></label><p>En caso de que no haya obstáculo se considera el nivel del suelo.</p></div>
+    <div class="elcf"><label><b>Espacio Libre de Caída:</b> <span><input type="text" data-k="elc" value="${esc(d.alt_trab&&elc(d)!=null?m2(elc(d)):"")}" readonly tabindex="-1"> (m).</span></label><p>Es la distancia vertical requerida para que en caso de una caída se evite el contacto con el obstáculo más cercano.</p></div>
+   </div>
   </div></section>
   <section class="sec"><h2>5. Emergencias, energías y tareas simultáneas</h2><div class="body">
    ${simple("e1",1,EMERG[0])}
@@ -89,14 +95,14 @@ export function buildFormPermiso(el,d,editable,sigPad){
   </div></section>
   <section class="sec"><h2>10. Observaciones de la actividad</h2><div class="body"><textarea data-k="obs">${esc(d.obs||"")}</textarea></div></section>`;
   const recolor=s=>{if(s.dataset.ok)s.className=cls(s.value,s.dataset.ok)};
-  const calc=()=>{const g=k=>el.querySelector(`[data-k="${k}"]`).value;const dd={l_esl:g("l_esl"),alt_trab:g("alt_trab"),d_anc:g("d_anc")};const e=elc(dd),a=num(dd.d_anc);
-    el.querySelector("#elcR").innerHTML=e==null?"":`<div class="banner ${a==null?"push":a>=e?"okb":"alert"}" style="margin:6px 0"><b>Espacio libre de caída: ${String(e).replace(".",",")} m</b>${a==null?"":a>=e?"<br>✅ La distancia anclaje–obstáculo alcanza: el sistema es seguro.":"<br>⛔ La distancia anclaje–obstáculo NO alcanza: rediseñe el sistema (eslinga graduable, retráctil, posicionamiento u otro)."}</div>`;
-    if(editable&&e!=null&&a!=null){const s=el.querySelector('[data-k="q23"]');if(s.value!=="NA"){s.value=a>=e?"SI":"NO";recolor(s)}}};
+  const calc=()=>{const g=k=>el.querySelector(`[data-k="${k}"]`).value;const dd={alt_trab:g("alt_trab"),d_anc:g("d_anc")};const e=elc(dd),mg=margen(dd);
+    if(editable)el.querySelector('[data-k="elc"]').value=e==null?"":m2(e);const tx=el.querySelector("#elcTxt");if(tx)tx.textContent=e==null?"":m2(e)+" m";
+    if(editable&&mg!=null){const s=el.querySelector('[data-k="q23"]');if(s.value!=="NA"){s.value=mg>=0?"SI":"NO";recolor(s)}}};
   const names=()=>{[2,3,4].forEach(t=>{const v=(el.querySelector(`[data-k="ej${t}"]`).value||"").trim();$$(`[data-nm="ej${t}"]`,el).forEach(x=>x.textContent=v||"(escriba el nombre en la sección 1)");
-      if(t<4)$$(`[data-tl="${t}"]`,el).forEach(l=>{const n=l.firstChild;if(n&&n.nodeType===3)n.textContent=v||`Trabajador ${t}`;else{const sp=l.querySelector(".tn");if(sp)sp.textContent=v||`Trabajador ${t}`}l.style.opacity=v?1:.45})});
+      if(t<4)$$(`[data-tl="${t}"]`,el).forEach(l=>{l.style.opacity=v?1:.45})});
     const ay=(el.querySelector('[data-k="ayud"]').value||"").trim();$$('[data-nm="ayud"]',el).forEach(x=>x.textContent=ay||"(escriba el nombre en la sección 1)")};
   el.addEventListener("change",e=>{const s=e.target;if(s.tagName==="SELECT")recolor(s);if(s.type==="checkbox")s.parentNode.classList.toggle("on",s.checked)});
-  el.addEventListener("input",e=>{const k=e.target.dataset.k||"";if(["l_esl","alt_trab","d_anc"].includes(k))calc();if(/^ej\d|^ayud/.test(k))names()});
+  el.addEventListener("input",e=>{const k=e.target.dataset.k||"";if(["alt_trab","d_anc"].includes(k))calc();if(/^ej\d|^ayud/.test(k))names()});
   if(!editable)$$("[data-k]",el).forEach(x=>x.disabled=true);
   calc();names();
   if(!editable)return null;
@@ -144,21 +150,32 @@ export function makePDFPermiso(d,L){
   D.section("2. DESCRIPCIÓN DEL RIESGO POR EL CUAL SE SOLICITA EL PERMISO Y SUS CONSECUENCIAS");D.para(RIESGO,7.5);D.line("ALTURA DEL TRABAJO:",d.altura?String(d.altura).replace(".",",")+" metros":"—");
   D.section("3. DESCRIPCIÓN DE LA ACTIVIDAD, SISTEMA DE ACCESO Y DE ASEGURAMIENTO O ANCLAJE");D.para(d.desc||"—",8);
   D.section("4. MEDIDAS PREVENTIVAS (CONTROLES CRÍTICOS)");D.para(MEDIDAS,7.5);D.para("Advertencias específicas: "+ADVERT,7.5,"/F2");
-  const th=[{t:"N°",w:4},{t:"COMPETENCIAS",w:60},...[1,2,3].map(t=>({t:("T"+t+" "+(nm(t)||"")).slice(0,18),w:12}))];
+  const th=[{t:"N°",w:4},{t:"COMPETENCIAS",w:60},...[1,2,3].map(t=>({t:"Trabaj "+t,w:12}))];
   D.table(th,COMP.map((q,i)=>[String(i+1),q,...[1,2,3].map(t=>act.includes(t)?V(d[`q${i+1}_${t}`],"SI"):"")]));
   D.table([{...th[0]},{t:"CONDICIONES FÍSICAS PREVIAS (DEBEN SER NO)",w:60},...th.slice(2)],FIS.map((q,i)=>[String(i+4),q,...[1,2,3].map(t=>act.includes(t)?V(d[`q${i+4}_${t}`],"NO"):"")]));
   D.table([{t:"N°",w:4},{t:"PLANEACIÓN DE LA LABOR",w:84},{t:"SI/NO/NA",w:12}],PLAN.map((q,i)=>{const n=8+i;let x=q;
     if(n===18)x+=`  Tipo de barandas: ${[d.q18_rem?"Removibles":"",d.q18_fij?"Fijas":""].filter(Boolean).join(", ")||"—"}`;
     if(n===19)x+=`  Escaleras: ${[1,2,3].map(e=>d["q19_e"+e]).filter(Boolean).join("; ")||"—"}`;
     return[String(n),x,V(d["q"+n],"SI")]}));
-  const e=elc(d);
-  D.table([{t:"N°",w:4},{t:"CÁLCULO ESPACIO LIBRE DE CAÍDA (sólo con eslinga con absorbedor de choque)",w:84},{t:"SI/NO/NA",w:12}],[["23",`¿La distancia anclaje – obstáculo es mayor o igual al espacio libre de caída?  Longitud eslinga: ${d.l_esl||"—"} m · Absorbedor: ${ABS} m · Altura trabajador: ${d.alt_trab||"—"} m · Factor seguridad: ${FS} m · ESPACIO LIBRE DE CAÍDA: ${e==null?"—":e+" m"} · Distancia anclaje–obstáculo: ${d.d_anc||"—"} m`,V(d.q23,"SI")]]);
+  const e=elc(d),mg=margen(d);
+  D.table([{t:"N°",w:4},{t:"CÁLCULO ESPACIO LIBRE DE CAÍDA (Aplica sólo cuando utilice una eslinga con absorbedor de choque)",w:84},{t:"SI/NO/NA",w:12}],[["23","¿La Distancia Anclaje – Obstáculo es mayor o igual al Espacio Libre de Caída? Si la respuesta es SI, su sistema es seguro; de lo contrario, rediseñe el arreglo del sistema de detención de caídas (considere eslingas graduables con absorbedor, eslingas retráctiles, eslingas de posicionamiento o algún otro sistema de detención o restricción).",V(d.q23,"SI")]]);
+  {const iw=292,ih=iw*252/374,bh=ih+10;D.need(bh+4);const top=D.y,x0=D.M,sc=iw/374,AZ="0.1 0.235 0.56";
+   D.rect(x0,top-bh,D.CW,bh,null,"0 0 0");D.rect(x0+iw+10,top-bh,0.01,bh,null,"0 0 0");
+   D.image(D.img(ELC_JPG),x0+5,top-5-ih,iw,ih);
+   const val=(t,yy)=>{if(!t)return;const v=t+" m";D.text(x0+5+369*sc-tw(v,8.5,1),top-5-yy*sc,v,8.5,"/F2",AZ)};
+   val(d.alt_trab?m2(num(d.alt_trab)):"",140);val(e==null?"":m2(e),221);
+   const cx=x0+iw+18,cw=D.W-D.M-cx-6;let yy=top-22;
+   const campo=(lbl,v,nota)=>{D.text(cx,yy,lbl,8.5,"/F2");const lw=tw(lbl,8.5,1)+4;D.text(cx+lw,yy,(v||"________")+" (m).",8.5,"/F2",v?AZ:"0 0 0");yy-=12;
+     wrap(nota,7.8,cw).forEach(l=>{D.text(cx,yy,l,7.8);yy-=10});yy-=14};
+   campo("Distancia Anclaje – Obstáculo:",d.d_anc?m2(num(d.d_anc)):"","En caso de que no haya obstáculo se considera el nivel del suelo.");
+   campo("Espacio Libre de Caída:",e==null?"":m2(e),"Es la distancia vertical requerida para que en caso de una caída se evite el contacto con el obstáculo más cercano.");
+   D.y=top-bh-6}
   D.section("5. CONTROL DE EMERGENCIAS, FUENTES DE ENERGÍA Y TAREAS SIMULTÁNEAS");
   D.table([{t:"N°",w:4},{t:"PREGUNTA",w:84},{t:"SI/NO/NA",w:12}],EMERG.map((q,i)=>{let x=q;if(i===1)x+=`  Nombre: ${d.e2_nom||"—"} · Cédula: ${d.e2_ced||"—"}`;
     if(i===2)x+=`  Energías: ${ENERG.filter(n=>d["en_"+n.toLowerCase()]).concat(d.en_otros?[d.en_otros]:[]).join(", ")||"—"}`;return[String(i+1),x,V(d["e"+(i+1)],"SI")]}),false);
   D.section("6. MEDIDAS DE PROTECCIÓN EPCC Y EPP");
   D.table([{t:"N°",w:4},{t:"PREGUNTA",w:84},{t:"SI/NO/NA",w:12}],[["1",EPPQ[0],V(d.p1,"SI")]],false);
-  D.table([{t:"ELEMENTO",w:16},...[1,2,3].map(t=>({t:("T"+t+" "+(nm(t)||"")).slice(0,24),w:28}))],EPPE.map(([k,n])=>[{v:n,b:1},...[1,2,3].map(t=>act.includes(t)?{v:`${d[`epp_${k}_${t}`]||"—"}  # ${d[`id_${k}_${t}`]||"—"}${k==="es"&&d["esl_t"+t]?`  (${d["esl_t"+t]})`:""}`,c:d[`epp_${k}_${t}`]==="NO"?RED:d[`epp_${k}_${t}`]==="SI"?GREEN:GRAY}:"")]));
+  D.table([{t:"ELEMENTO",w:16},...[1,2,3].map(t=>({t:"Trabaj "+t,w:28}))],EPPE.map(([k,n])=>[{v:n,b:1},...[1,2,3].map(t=>act.includes(t)?{v:`${d[`epp_${k}_${t}`]||"—"}  # ${d[`id_${k}_${t}`]||"—"}${k==="es"&&d["esl_t"+t]?`  (${d["esl_t"+t]})`:""}`,c:d[`epp_${k}_${t}`]==="NO"?RED:d[`epp_${k}_${t}`]==="SI"?GREEN:GRAY}:"")]));
   D.para("Tipo de eslinga: Restricción (R), en Y (Y), Absorbedor de choque (A), Posicionamiento (P).",7,"/F3",GRAY);
   D.table([{t:"N°",w:4},{t:"PREGUNTA",w:84},{t:"SI/NO/NA",w:12}],[["2",EPPQ[1],V(d.p2,"SI")],["3",EPPQ[2]+(d.p3_cual?`  ¿Cuáles?: ${d.p3_cual}`:""),V(d.p3,"SI")]],false);
   // 7. Autorizaciones

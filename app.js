@@ -4,7 +4,7 @@ import {initializeFirestore,getFirestore,persistentLocalCache,persistentMultiple
 import {getMessaging,getToken,onMessage,isSupported} from "https://www.gstatic.com/firebasejs/10.12.2/firebase-messaging.js";
 import {PRE,EPP,ALTO,HERR,HZ,ICONS} from "./data.js";
 import {makePDF} from "./pdf.js";
-import {PERMISO_INFO,buildFormPermiso,validarPermiso,bloqueos,resumenPermiso,makePDFPermiso} from "./permiso.js";
+import {PERMISO_INFO,buildFormPermiso,validarPermiso,resumenPermiso,makePDFPermiso} from "./permiso.js";
 import {ARNES_INFO,buildFormArnes,validarArnes,resumenArnes,evaluar,makePDFArnes} from "./arnes.js";
 const TIPOS={art:"Análisis de riesgos · FORM-SST-321",arnes:"Inspección equipos de alturas · FORM-GR-23"};
 const DRAFT_ARNES="art_borrador_arnes_v1",DRAFT_PERMISO="art_borrador_permiso_v1";
@@ -215,7 +215,7 @@ function route(){
   if(h.startsWith("#/cuenta"))return viewCuenta();
   if(h.startsWith("#/nueva/art"))return viewForm(null);
   if(h.startsWith("#/nueva/arnes"))return viewFormArnes(null);
-  if(h.startsWith("#/nueva/permiso")&&localStorage.getItem("art_preview_permiso"))return viewFormPermiso(null);
+  if(h.startsWith("#/nueva/permiso"))return viewFormPermiso(null);
   if(h.startsWith("#/nueva"))return viewNueva();
   if(h.startsWith("#/firmar")&&isSup())return viewList("firmar");
   if(h.startsWith("#/todas")&&canSeeAll())return viewList("todas");
@@ -441,7 +441,7 @@ function viewNueva(){
   main.innerHTML=`<h2 class="ttl">¿Qué formato va a llenar?</h2>
    <a class="item" href="#/nueva/art"><div class="top"><b>📋 Análisis de riesgos</b><span class="badge ok">FORM-SST-321</span></div><div class="s">Lista de chequeo para análisis de riesgos y toma de controles · 36 peligros</div></a>
    <a class="item" href="#/nueva/arnes"><div class="top"><b>🦺 Inspección de equipos de alturas</b><span class="badge ok">FORM-GR-23</span></div><div class="s">Arnés, eslinga, conectores y puntos de anclaje · inspección preoperacional</div></a>
-   <div class="item" style="opacity:.55"><div class="top"><b>🧗 Permiso de trabajo en altura</b><span class="badge warn">En revisión</span></div><div class="s">FORM-SST-078 · se habilita cuando se apruebe el formato digital</div></div>`;
+   <a class="item" href="#/nueva/permiso"><div class="top"><b>🧗 Permiso de trabajo en altura</b><span class="badge ok">FORM-SST-078</span></div><div class="s">Encabezado, controles críticos, cálculo de espacio libre de caída, EPP y autorizaciones</div></a>`;
 }
 function viewFormArnes(L){
   let draft={};
@@ -505,8 +505,6 @@ function viewFormPermiso(L){
     const d=collectForm(f),sup=$("#supSel"),miss=validarPermiso(d,pads);
     if(!sup.value)miss.push("Persona que autoriza (Coordinador TA)");
     if(miss.length){aviso("Falta completar",`<p>No se aceptan espacios vacíos:</p><ul style="padding-left:18px;margin:6px 0">${miss.slice(0,14).map(m=>`<li>${esc(m)}</li>`).join("")}${miss.length>14?`<li>… y ${miss.length-14} más</li>`:""}</ul>`);return}
-    const b=bloqueos(d);
-    if(b.length){aviso("🛑 PARE · No puede iniciar la tarea",`Para iniciar, todo lo que aplique debe ser SI y las condiciones físicas deben ser NO. Corrija esto o consulte con el coordinador de trabajo en altura:<ul style="padding-left:18px;margin:6px 0">${b.map(x=>`<li>${esc(x)}</li>`).join("")}</ul>`);return}
     $("#send").disabled=true;
     [2,3,4].forEach(t=>{if((d["ej"+t]||"").trim()&&pads["sigE"+t].used)d["sigE"+t]=pads["sigE"+t].jpeg()});
     if((d.ayud||"").trim()&&pads.sigAy.used)d.sigAy=pads.sigAy.jpeg();
