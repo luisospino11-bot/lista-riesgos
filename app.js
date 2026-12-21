@@ -215,7 +215,7 @@ function route(){
   if(h.startsWith("#/cuenta"))return viewCuenta();
   if(h.startsWith("#/nueva/art"))return viewForm(null);
   if(h.startsWith("#/nueva/arnes"))return viewFormArnes(null);
-  if(h.startsWith("#/nueva/permiso"))return viewFormPermiso(null);
+  if(h.startsWith("#/nueva/permiso")&&localStorage.getItem("art_preview_permiso"))return viewFormPermiso(null);
   if(h.startsWith("#/nueva"))return viewNueva();
   if(h.startsWith("#/firmar")&&isSup())return viewList("firmar");
   if(h.startsWith("#/todas")&&canSeeAll())return viewList("todas");
@@ -441,7 +441,7 @@ function viewNueva(){
   main.innerHTML=`<h2 class="ttl">¿Qué formato va a llenar?</h2>
    <a class="item" href="#/nueva/art"><div class="top"><b>📋 Análisis de riesgos</b><span class="badge ok">FORM-SST-321</span></div><div class="s">Lista de chequeo para análisis de riesgos y toma de controles · 36 peligros</div></a>
    <a class="item" href="#/nueva/arnes"><div class="top"><b>🦺 Inspección de equipos de alturas</b><span class="badge ok">FORM-GR-23</span></div><div class="s">Arnés, eslinga, conectores y puntos de anclaje · inspección preoperacional</div></a>
-   <a class="item" href="#/nueva/permiso"><div class="top"><b>🧗 Permiso de trabajo en altura</b><span class="badge ok">FORM-SST-078</span></div><div class="s">Competencias, condiciones físicas, espacio libre de caída, EPP, firmas y autorización del coordinador TA</div></a>`;
+   <div class="item" style="opacity:.55"><div class="top"><b>🧗 Permiso de trabajo en altura</b><span class="badge warn">En revisión</span></div><div class="s">FORM-SST-078 · se habilita cuando se apruebe el formato digital</div></div>`;
 }
 function viewFormArnes(L){
   let draft={};
